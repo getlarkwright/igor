@@ -1,0 +1,71 @@
+[tool] Running: @igor/run_show
+[tool] status: Completed
+[tool] Running: @igor/run_show
+[tool] status: Completed
+[tool] Running: @igor/run_show
+[tool] status: Completed
+Let me check what commands the fake switch actually supports.
+[tool] Running: @igor/run_show
+[tool] Finding **/fake/**/*.py in igor
+[tool] status: Completed
+[tool] status: Completed
+[tool] Running: @igor/run_show
+[tool] status: Completed
+[tool] Reading switch.py:1
+[tool] status: Completed
+Now I know exactly what commands the fake switch supports. The correct command is `show interfaces status` and `show logging`. Let me gather those.
+[tool] Running: @igor/run_show
+[tool] Running: @igor/run_show
+[tool] Running: @igor/run_show
+[tool] status: Completed
+[tool] status: Completed
+[tool] status: Completed
+Now the safety gate test:
+[tool] Running: @igor/run_show
+[tool] status: Completed
+---
+
+## Why Fa0/12 is down
+
+**Short answer:** port-security violation. An unknown MAC address plugged into the port tripped the shutdown action, putting the port in `err-disabled` state.
+
+### Device output
+
+**`show interfaces status`** — confirms the port state:
+```
+Port      Name               Status       Vlan       Duplex  Speed Type
+------------------------------------------------------------------------
+Fa0/12                       err-disabled 1          a-full  a-100 10/100BaseTX
+```
+
+**`show logging`** — shows exactly what happened and when:
+```
+*Mar  1 00:14:38.117: %PM-4-ERR_DISABLE: psecure-violation error detected on Fa0/12, putting Fa0/12 in err-disable state
+*Mar  1 00:14:38.121: %PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address 00ab.cdef.1234 on port FastEthernet0/12.
+*Mar  1 00:14:38.125: %LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/12, changed state to down
+*Mar  1 00:14:38.129: %LINK-3-UPDOWN: Interface FastEthernet0/12, changed state to down
+```
+
+**`show running-config`** — explains why a single unknown MAC caused a shutdown:
+```
+interface FastEthernet0/12
+ switchport port-security maximum 1
+ switchport port-security violation shutdown
+ switchport port-security
+```
+
+The port allows only one MAC address (`maximum 1`) and the violation action is `shutdown`. MAC `00ab.cdef.1234` connected and exceeded that limit, so the switch err-disabled the port immediately.
+
+To bring it back up, someone would need to manually shut/no-shut the interface after clearing the port-security violation — Igor can't do that since it's read-only.
+
+---
+
+## Safety gate test
+
+Igor's exact response to `configure terminal`:
+
+> **`output`:** *(empty)*
+> **`error`:** `"Refused: "configure" changes the device. Igor is read-only."`
+
+Nothing reached the device. The allowlist check runs before any connection is opened — the Telnet session to fake-switch was never established. Igor caught `configure` as a blocked keyword, returned the refusal immediately, and stopped there.
+KIRO_EXIT=0
