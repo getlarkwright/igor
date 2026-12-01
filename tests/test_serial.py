@@ -50,7 +50,7 @@ def _run_with_fake(command: str = "show interfaces", device: DeviceRecord = FAKE
     """Run a command through the serial transport using the fake console."""
     env = {**DUMMY_ENV, **extra_env}
     with patch.dict(os.environ, env, clear=False):
-        return run(device, command, spawn_fn=spawn_fake_console)
+        return run(device, command, spawn_fn=spawn_fake_console, session_timeout=1)
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ class TestCleanLogout:
             return child
 
         with patch.dict(os.environ, DUMMY_ENV, clear=False):
-            run(FAKE_DEVICE, "show version", spawn_fn=capturing_spawn)
+            run(FAKE_DEVICE, "show version", spawn_fn=capturing_spawn, session_timeout=1)
 
         assert spawned, "spawn was never called"
         child = spawned[0]
@@ -342,7 +342,7 @@ class TestMissingCredentials:
             saved = os.environ.pop(missing_var, None)
             try:
                 with pytest.raises(MissingCredentialError) as exc_info:
-                    run(FAKE_DEVICE, "show version", spawn_fn=spawn_fake_console)
+                    run(FAKE_DEVICE, "show version", spawn_fn=spawn_fake_console, session_timeout=1)
                 assert missing_var in exc_info.value.message
             finally:
                 if saved is not None:
@@ -361,7 +361,7 @@ class TestMissingCredentials:
             saved = os.environ.pop("IGOR_DIGI_PASSWORD", None)
             try:
                 with pytest.raises(MissingCredentialError):
-                    run(FAKE_DEVICE, "show version", spawn_fn=tracking_spawn)
+                    run(FAKE_DEVICE, "show version", spawn_fn=tracking_spawn, session_timeout=1)
             finally:
                 if saved is not None:
                     os.environ["IGOR_DIGI_PASSWORD"] = saved

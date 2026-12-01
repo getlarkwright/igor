@@ -63,10 +63,16 @@ def run(
     command: str,
     *,
     spawn_fn: Callable | None = None,
+    session_timeout: int = _SESSION_TIMEOUT,
 ) -> str:
     """Run *command* on *device* via the Digi console server.
 
     Returns the raw device output (minus credential lines).
+
+    Args:
+        session_timeout: Seconds to wait at each prompt state (default 30).
+                         Pass a small value (e.g. 1) in tests that exercise
+                         timeout paths so the suite doesn't wait 30 s each time.
 
     Raises:
         MissingCredentialError  — a required env var is absent (no connection opened).
@@ -82,13 +88,13 @@ def run(
         spawn_fn = pexpect.spawn
 
     ssh_cmd = _build_ssh_cmd(device)
-    child = spawn_fn(ssh_cmd, encoding="utf-8", timeout=_SESSION_TIMEOUT)
+    child = spawn_fn(ssh_cmd, encoding="utf-8", timeout=session_timeout)
 
     output_parts: list[str] = []
     try:
         # ----- State: WAIT_DIGI_PASSWORD -----
         try:
-            child.expect(_DIGI_PASSWORD_RE, timeout=_SESSION_TIMEOUT)
+            child.expect(_DIGI_PASSWORD_RE, timeout=session_timeout)
         except pexpect.EOF:
             raise PortBusyError(
                 f"port busy: could not connect to {device.console_host} "
@@ -104,7 +110,7 @@ def run(
 
         # ----- State: WAIT_DEVICE_LOGIN -----
         try:
-            child.expect(_DEVICE_LOGIN_RE, timeout=_SESSION_TIMEOUT)
+            child.expect(_DEVICE_LOGIN_RE, timeout=session_timeout)
         except pexpect.TIMEOUT:
             raise SessionTimeoutError(
                 f"Timeout waiting for device login: prompt "
@@ -115,7 +121,7 @@ def run(
 
         # ----- State: WAIT_DEVICE_PASSWORD -----
         try:
-            child.expect(_DEVICE_PASSWORD_RE, timeout=_SESSION_TIMEOUT)
+            child.expect(_DEVICE_PASSWORD_RE, timeout=session_timeout)
         except pexpect.TIMEOUT:
             raise SessionTimeoutError(
                 f"Timeout waiting for device Password: prompt "
@@ -126,7 +132,7 @@ def run(
 
         # ----- State: WAIT_OP_PROMPT -----
         try:
-            child.expect(_OP_PROMPT_RE, timeout=_SESSION_TIMEOUT)
+            child.expect(_OP_PROMPT_RE, timeout=session_timeout)
         except pexpect.TIMEOUT:
             raise SessionTimeoutError(
                 f"Timeout waiting for op-mode prompt "
@@ -139,7 +145,7 @@ def run(
         while True:
             patterns = [_PAGER_RE, _OP_PROMPT_RE]
             try:
-                idx = child.expect(patterns, timeout=_SESSION_TIMEOUT)
+                idx = child.expect(patterns, timeout=session_timeout)
             except pexpect.TIMEOUT:
                 raise SessionTimeoutError(
                     f"Timeout collecting output from {device.name}"
@@ -160,7 +166,7 @@ def run(
         child.sendline("exit")
         try:
             idx = child.expect(
-                [_DEVICE_LOGIN_RE, _OP_PROMPT_RE], timeout=_SESSION_TIMEOUT
+                [_DEVICE_LOGIN_RE, _OP_PROMPT_RE], timeout=session_timeout
             )
         except pexpect.TIMEOUT:
             # Best-effort: proceed to close
@@ -170,7 +176,7 @@ def run(
             # Still at op-mode prompt — send exit again
             child.sendline("exit")
             try:
-                child.expect(_DEVICE_LOGIN_RE, timeout=_SESSION_TIMEOUT)
+                child.expect(_DEVICE_LOGIN_RE, timeout=session_timeout)
             except (pexpect.TIMEOUT, pexpect.EOF):
                 pass
 

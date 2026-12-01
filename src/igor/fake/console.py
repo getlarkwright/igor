@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import os
 import sys
+import tty
+import termios
 
 
 # ---------------------------------------------------------------------------
@@ -57,53 +59,78 @@ def _run_fake_console() -> None:
     """Main loop — runs inside the subprocess spawned by pexpect."""
     # Use raw, unbuffered stdout so pexpect gets bytes promptly.
     out = os.fdopen(sys.stdout.fileno(), "wb", buffering=0)
-    inp = os.fdopen(sys.stdin.fileno(), "rb", buffering=0)
+    fd = sys.stdin.fileno()
+    inp = os.fdopen(fd, "rb", buffering=0)
+
+    # Put stdin in cbreak mode so individual keystrokes are delivered
+    # immediately without waiting for a newline.  Save the original
+    # attributes so we can restore them on exit (best-effort).
+    old_attrs = None
+    try:
+        old_attrs = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+    except termios.error:
+        # stdin may not be a tty in some environments; carry on anyway.
+        pass
 
     def send(text: str) -> None:
         out.write(text.encode())
         out.flush()
 
     def recv_line() -> str:
+        """Read characters until \\n or \\r, return the stripped line."""
         buf = b""
         while True:
             ch = inp.read(1)
-            if not ch or ch == b"\n":
+            if not ch or ch in (b"\n", b"\r"):
                 return buf.decode(errors="replace").strip()
-            if ch == b"\r":
-                continue
             buf += ch
 
-    # State: Digi password prompt
-    send(DIGI_PASSWORD_PROMPT)
-    recv_line()  # accept any password
+    def recv_char() -> str:
+        """Read and return exactly one character (for pager responses)."""
+        ch = inp.read(1)
+        return ch.decode(errors="replace") if ch else ""
 
-    # State: device login
-    send("\r\n" + DEVICE_LOGIN_PROMPT)
-    recv_line()  # accept any username
+    try:
+        # State: Digi password prompt
+        send(DIGI_PASSWORD_PROMPT)
+        recv_line()  # accept any password
 
-    # State: device password
-    send(DEVICE_PASSWORD_PROMPT)
-    recv_line()  # accept any password
+        # State: device login
+        send("\r\n" + DEVICE_LOGIN_PROMPT)
+        recv_line()  # accept any username
 
-    # State: op-mode prompt loop
-    while True:
-        send("\r\n" + OP_PROMPT)
-        cmd = recv_line()
-        cmd_lower = cmd.lower().strip()
+        # State: device password
+        send(DEVICE_PASSWORD_PROMPT)
+        recv_line()  # accept any password
 
-        if cmd_lower == "exit":
-            # Digi returns to login: when the device logs out
-            send("\r\n" + DEVICE_LOGIN_PROMPT)
-            return
+        # State: op-mode prompt loop
+        while True:
+            send("\r\n" + OP_PROMPT)
+            cmd = recv_line()
+            cmd_lower = cmd.lower().strip()
 
-        if cmd_lower.startswith("show"):
-            # Emit page 1 then --More-- then page 2 then prompt
-            send("\r\n" + PAGE1 + PAGER_PROMPT)
-            recv_line()  # consume space / any keypress
-            send("\r\n" + PAGE2)
-            # Loop back to top → will emit OP_PROMPT again
-        else:
-            send("\r\n% Unknown command.\r\n")
+            if cmd_lower == "exit":
+                # Digi returns to login: when the device logs out
+                send("\r\n" + DEVICE_LOGIN_PROMPT)
+                return
+
+            if cmd_lower.startswith("show"):
+                # Emit page 1 then --More-- then page 2 then prompt.
+                # The transport sends a single space with child.send(" ")
+                # (no newline), so read exactly one character here.
+                send("\r\n" + PAGE1 + PAGER_PROMPT)
+                recv_char()  # consume the single keypress (e.g. space)
+                send("\r\n" + PAGE2)
+                # Loop back to top → will emit OP_PROMPT again
+            else:
+                send("\r\n% Unknown command.\r\n")
+    finally:
+        if old_attrs is not None:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+            except termios.error:
+                pass
 
 
 # ---------------------------------------------------------------------------

@@ -62,7 +62,7 @@ class TestIntegration:
         original_run = serial_mod.run
 
         def run_with_fake(device, command):
-            return original_run(device, command, spawn_fn=spawn_fake_console)
+            return original_run(device, command, spawn_fn=spawn_fake_console, session_timeout=1)
 
         with patch.dict(os.environ, DUMMY_ENV, clear=False):
             with patch.object(serial_mod, "run", side_effect=run_with_fake):
@@ -96,7 +96,7 @@ class TestIntegration:
         original_run = serial_mod.run
 
         def run_with_fake(device, command):
-            return original_run(device, command, spawn_fn=spawn_fake_console)
+            return original_run(device, command, spawn_fn=spawn_fake_console, session_timeout=1)
 
         with patch.dict(os.environ, DUMMY_ENV, clear=False):
             with patch.object(serial_mod, "run", side_effect=run_with_fake):
@@ -112,7 +112,7 @@ class TestIntegration:
         original_run = serial_mod.run
 
         def run_with_fake(device, command):
-            return original_run(device, command, spawn_fn=spawn_fake_console)
+            return original_run(device, command, spawn_fn=spawn_fake_console, session_timeout=1)
 
         with patch.dict(os.environ, DUMMY_ENV, clear=False):
             with patch.object(serial_mod, "run", side_effect=run_with_fake):
