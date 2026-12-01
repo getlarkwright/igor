@@ -278,6 +278,112 @@ line vty 0 4
 end
 """
 
+_INTF_FA0_12_OUTPUT = """\
+
+FastEthernet0/12 is down, line protocol is down (err-disabled)
+  Hardware is Fast Ethernet, address is 001a.2b3c.4d0c (bia 001a.2b3c.4d0c)
+  MTU 1500 bytes, BW 10000 Kbit/sec, DLY 1000 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+  Encapsulation ARPA, loopback not set
+  Keepalive set (10 sec)
+  Auto-duplex, Auto-speed, media type is 10/100BaseTX
+  input flow-control is off, output flow-control is unsupported
+  ARP type: ARPA, ARP Timeout 04:00:00
+  Last input never, output never, output hang never
+  Last clearing of "show interface" counters never
+  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0
+  Queueing strategy: fifo
+  Output queue: 0/40 (size/max)
+  5 minute input rate 0 bits/sec, 0 packets/sec
+  5 minute output rate 0 bits/sec, 0 packets/sec
+     0 packets input, 0 bytes, 0 no buffer
+     Received 0 broadcasts (0 multicast)
+     0 runts, 0 giants, 0 throttles
+     42 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+     0 watchdog, 0 multicast, 0 pause input
+     0 packets output, 0 bytes, 0 underruns
+     0 output errors, 0 collisions, 2 interface resets
+     0 unknown protocol drops
+     0 babbles, 0 late collision, 0 deferred
+     0 lost carrier, 0 no carrier, 0 pause output
+     0 output buffer failures, 0 output buffers swapped out
+"""
+
+_INTF_FA0_12_STATUS_OUTPUT = """\
+
+Port      Name               Status       Vlan       Duplex  Speed Type
+Fa0/12                       err-disabled 1          auto    auto  10/100BaseTX
+"""
+
+_PORT_SECURITY_OUTPUT = """\
+
+Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action
+                (Count)       (Count)          (Count)
+---------------------------------------------------------------------------
+   Fa0/12              1            1                  1         Shutdown
+---------------------------------------------------------------------------
+Total Addresses in System (excluding one mac per port)     : 0
+Max Addresses limit in System (excluding one mac per port) : 1024
+"""
+
+_PORT_SECURITY_INTF_OUTPUT = """\
+
+Port Security              : Enabled
+Port Status                : Secure-shutdown
+Violation Mode             : Shutdown
+Aging Time                 : 0 mins
+Aging Type                 : Absolute
+SecureStatic Address Aging : Disabled
+Maximum MAC Addresses      : 1
+Total MAC Addresses        : 1
+Configured MAC Addresses   : 0
+Sticky MAC Addresses       : 0
+Last Source Address:Vlan   : 00ab.cdef.1234:1
+Security Violation Count   : 1
+"""
+
+_ERRDISABLE_RECOVERY_OUTPUT = """\
+
+ErrDisable Reason            Timer Status   Timer Interval
+-----------------            -------------- --------------
+arp-inspection               Disabled        300
+bpduguard                    Disabled        300
+channel-misconfig (STP)      Disabled        300
+dhcp-rate-limit              Disabled        300
+dtp-flap                     Disabled        300
+gbic-invalid                 Disabled        300
+inline-power                 Disabled        300
+l2ptguard                    Disabled        300
+link-flap                    Disabled        300
+mac-limit                    Disabled        300
+loopback                     Disabled        300
+pagp-flap                    Disabled        300
+port-mode-failure            Disabled        300
+pppoe-ia-rate-limit          Disabled        300
+psecure-violation            Disabled        300
+security-violation           Disabled        300
+sfp-config-mismatch          Disabled        300
+small-frame                  Disabled        300
+storm-control                Disabled        300
+udld                         Disabled        300
+vmps                         Disabled        300
+"""
+
+_INTF_STATUS_ERR_DISABLED_OUTPUT = """\
+
+Port      Name               Status       Reason               Err-disabled Vlans
+Fa0/12                       err-disabled psecure-violation
+"""
+
+_CDP_NEIGHBORS_OUTPUT = """\
+Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge
+                  S - Switch, H - Host, I - IGMP, r - Repeater
+
+Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+CORE-SW-3750     Fas 0/23          139          S I       WS-C3750  Fas 0/1
+CORE-SW-3750     Fas 0/24          139          S I       WS-C3750  Fas 0/2
+"""
+
 _SHOW_COMMANDS: dict[str, str] = {
     "show version": _VERSION_OUTPUT,
     "show interfaces status": _INTF_STATUS_OUTPUT,
@@ -285,7 +391,51 @@ _SHOW_COMMANDS: dict[str, str] = {
     "show logging": _LOGGING_OUTPUT,
     "show mac address-table": _MAC_TABLE_OUTPUT,
     "show running-config": _RUNNING_CONFIG_OUTPUT,
+    "show port-security": _PORT_SECURITY_OUTPUT,
+    "show port-security interface fastethernet0/12": _PORT_SECURITY_INTF_OUTPUT,
+    "show port-security interface fa0/12": _PORT_SECURITY_INTF_OUTPUT,
+    "show errdisable recovery": _ERRDISABLE_RECOVERY_OUTPUT,
+    "show interfaces status err-disabled": _INTF_STATUS_ERR_DISABLED_OUTPUT,
+    "show cdp neighbors": _CDP_NEIGHBORS_OUTPUT,
 }
+
+
+def _normalise_intf(cmd: str) -> str:
+    """Expand Fa/fa abbreviations to FastEthernet for command matching."""
+    import re
+    return re.sub(r"\bfa(\d)", r"fastethernet\1", cmd, flags=re.IGNORECASE)
+
+
+def _lookup_show_command(cmd_stripped: str) -> str | None:
+    """Return the canned response for *cmd_stripped*, or None if unknown.
+
+    Matching is case-insensitive and expands ``Fa<n>`` to ``FastEthernet<n>``
+    before lookup.  A handful of commands are computed at call time (show clock).
+    """
+    import datetime
+
+    normalised = _normalise_intf(cmd_stripped).lower()
+
+    # Dynamic commands first
+    if normalised == "show clock":
+        now = datetime.datetime.now()
+        return f"\n{now.strftime('%H:%M:%S.000')} UTC {now.strftime('%a %b %d %Y')}\n"
+
+    # show interfaces <intf>  (no trailing "status") → full interface detail
+    if normalised in (
+        "show interfaces fastethernet0/12",
+        "show interface fastethernet0/12",
+    ):
+        return _INTF_FA0_12_OUTPUT
+
+    # show interfaces <intf> status
+    if normalised in (
+        "show interfaces fastethernet0/12 status",
+        "show interface fastethernet0/12 status",
+    ):
+        return _INTF_FA0_12_STATUS_OUTPUT
+
+    return _SHOW_COMMANDS.get(normalised)
 
 # ---------------------------------------------------------------------------
 # Telnet IAC handling helpers
@@ -447,10 +597,20 @@ async def _handle_telnet_client(
                 await send(b"\r\n% This system is read-only. Use show commands only.\r\n")
                 continue
 
-            # Look up the command (strip any trailing spaces/pipes for exact match)
-            response = _SHOW_COMMANDS.get(cmd_stripped)
+            # Look up the command (case-insensitive, Fa expansion, dynamic clock)
+            response = _lookup_show_command(cmd_stripped)
             if response is None:
-                await send(b"\r\n% Invalid input detected\r\n")
+                # IOS-style caret error: mark the first unknown token
+                # Find where the unknown part starts (after "show ")
+                tokens = cmd_stripped.split()
+                # Caret sits under the second word (the first unknown keyword)
+                prefix = "show "
+                caret_pos = len(prefix) if len(tokens) > 1 else len(cmd_stripped)
+                caret_line = " " * caret_pos + "^"
+                await send(
+                    f"\r\n{cmd_stripped}\r\n{caret_line}\r\n"
+                    f"% Invalid input detected at '^' marker.\r\n".encode()
+                )
                 continue
 
             await send_paged(response)

@@ -590,3 +590,182 @@ class TestSnmpAgent:
             "127.0.0.1", fake_switch.snmp_port, b"public", "1.3.6.1.2.1.1.5.0"
         )
         assert err_status == 17  # notWritable
+
+
+# ---------------------------------------------------------------------------
+# New IOS commands added in sprint-2
+# ---------------------------------------------------------------------------
+
+class TestNewShowCommands:
+    """Tests for the commands the agent tried in the 2026-12-01 demo log."""
+
+    def _run(self, fake_switch, command: str) -> str:
+        sess = _TelnetSession("127.0.0.1", fake_switch.telnet_port)
+        try:
+            _login(sess)
+            sess.send_line(command)
+            output = ""
+            while True:
+                chunk = sess.recv_until_text("OLDSW-2950>", " --More-- ")
+                output += chunk
+                if " --More-- " in chunk:
+                    sess.send_bytes(b" ")
+                else:
+                    break
+            import re as _re
+            output = _re.sub(r"\r?\n? --More-- [\b \b]*", "", output)
+            output = output.replace("\r\n", "\n")
+            return output
+        finally:
+            sess.close()
+
+    # --- show interfaces FastEthernet0/12 (and aliases) ---
+
+    def test_show_interfaces_fa0_12_down_errdisabled(self, fake_switch):
+        """show interfaces FastEthernet0/12 → err-disabled status line."""
+        out = self._run(fake_switch, "show interfaces FastEthernet0/12")
+        assert "FastEthernet0/12 is down" in out
+        assert "err-disabled" in out
+
+    def test_show_interfaces_fa0_12_counters(self, fake_switch):
+        """show interfaces FastEthernet0/12 → input errors counter present."""
+        out = self._run(fake_switch, "show interfaces FastEthernet0/12")
+        assert "input errors" in out
+
+    def test_show_interfaces_fa_abbrev_accepted(self, fake_switch):
+        """show interfaces Fa0/12 (abbreviated) → same response."""
+        out = self._run(fake_switch, "show interfaces Fa0/12")
+        assert "FastEthernet0/12 is down" in out
+        assert "err-disabled" in out
+
+    def test_show_interfaces_fa_lowercase_accepted(self, fake_switch):
+        """show interfaces fa0/12 (lowercase abbrev) → same response."""
+        out = self._run(fake_switch, "show interfaces fa0/12")
+        assert "FastEthernet0/12 is down" in out
+        assert "err-disabled" in out
+
+    # --- show interfaces FastEthernet0/12 status ---
+
+    def test_show_interfaces_fa0_12_status(self, fake_switch):
+        """show interfaces FastEthernet0/12 status → one-line port table."""
+        out = self._run(fake_switch, "show interfaces FastEthernet0/12 status")
+        assert "Fa0/12" in out
+        assert "err-disabled" in out
+
+    def test_show_interfaces_fa0_12_status_abbrev(self, fake_switch):
+        """show interfaces Fa0/12 status (abbreviated)."""
+        out = self._run(fake_switch, "show interfaces Fa0/12 status")
+        assert "Fa0/12" in out
+        assert "err-disabled" in out
+
+    # --- show port-security ---
+
+    def test_show_port_security_summary(self, fake_switch):
+        """show port-security → summary table with Fa0/12 and violation count."""
+        out = self._run(fake_switch, "show port-security")
+        assert "Fa0/12" in out
+        assert "Shutdown" in out
+
+    def test_show_port_security_case_insensitive(self, fake_switch):
+        """show port-security accepts mixed case."""
+        out = self._run(fake_switch, "show Port-Security")
+        assert "Fa0/12" in out
+
+    # --- show port-security interface FastEthernet0/12 ---
+
+    def test_show_port_security_intf_secure_shutdown(self, fake_switch):
+        """show port-security interface FastEthernet0/12 → Secure-shutdown."""
+        out = self._run(fake_switch, "show port-security interface FastEthernet0/12")
+        assert "Secure-shutdown" in out
+
+    def test_show_port_security_intf_violation_count(self, fake_switch):
+        """show port-security interface FastEthernet0/12 → violation count 1."""
+        out = self._run(fake_switch, "show port-security interface FastEthernet0/12")
+        assert "Security Violation Count   : 1" in out
+
+    def test_show_port_security_intf_last_mac(self, fake_switch):
+        """show port-security interface FastEthernet0/12 → last source 00ab.cdef.1234."""
+        out = self._run(fake_switch, "show port-security interface FastEthernet0/12")
+        assert "00ab.cdef.1234" in out
+
+    def test_show_port_security_intf_fa_abbrev(self, fake_switch):
+        """show port-security interface Fa0/12 (abbreviated) → same response."""
+        out = self._run(fake_switch, "show port-security interface Fa0/12")
+        assert "Secure-shutdown" in out
+        assert "00ab.cdef.1234" in out
+
+    # --- show errdisable recovery ---
+
+    def test_show_errdisable_recovery_psecure_disabled(self, fake_switch):
+        """show errdisable recovery → psecure-violation timer is Disabled."""
+        out = self._run(fake_switch, "show errdisable recovery")
+        assert "psecure-violation" in out
+        assert "Disabled" in out
+
+    def test_show_errdisable_recovery_case_insensitive(self, fake_switch):
+        """show errdisable recovery accepts mixed case."""
+        out = self._run(fake_switch, "show ErrDisable Recovery")
+        assert "psecure-violation" in out
+
+    # --- show interfaces status err-disabled ---
+
+    def test_show_interfaces_status_err_disabled(self, fake_switch):
+        """show interfaces status err-disabled → Fa0/12 with psecure-violation reason."""
+        out = self._run(fake_switch, "show interfaces status err-disabled")
+        assert "Fa0/12" in out
+        assert "psecure-violation" in out
+
+    def test_show_interfaces_status_err_disabled_case_insensitive(self, fake_switch):
+        """show interfaces status err-disabled accepts mixed case."""
+        out = self._run(fake_switch, "show Interfaces Status Err-Disabled")
+        assert "Fa0/12" in out
+
+    # --- show cdp neighbors ---
+
+    def test_show_cdp_neighbors_two_entries(self, fake_switch):
+        """show cdp neighbors → two neighbors listed."""
+        out = self._run(fake_switch, "show cdp neighbors")
+        assert out.count("CORE-SW-3750") == 2
+
+    def test_show_cdp_neighbors_ports(self, fake_switch):
+        """show cdp neighbors → neighbors on Fas 0/23 and Fas 0/24."""
+        out = self._run(fake_switch, "show cdp neighbors")
+        assert "Fas 0/23" in out
+        assert "Fas 0/24" in out
+
+    def test_show_cdp_neighbors_case_insensitive(self, fake_switch):
+        """show cdp neighbors accepts mixed case."""
+        out = self._run(fake_switch, "show CDP Neighbors")
+        assert "CORE-SW-3750" in out
+
+    # --- show clock ---
+
+    def test_show_clock_returns_time(self, fake_switch):
+        """show clock → line matching HH:MM:SS.NNN UTC."""
+        import re
+        out = self._run(fake_switch, "show clock")
+        assert re.search(r"\d{2}:\d{2}:\d{2}\.\d{3}\s+UTC", out), (
+            f"show clock output did not match time pattern: {out!r}"
+        )
+
+    def test_show_clock_case_insensitive(self, fake_switch):
+        """show clock accepts mixed case."""
+        import re
+        out = self._run(fake_switch, "show Clock")
+        assert re.search(r"\d{2}:\d{2}:\d{2}\.\d{3}\s+UTC", out)
+
+    # --- IOS caret error for unknown show command ---
+
+    def test_unknown_show_command_caret_error(self, fake_switch):
+        """Unknown show command → IOS-style caret error."""
+        out = self._run(fake_switch, "show nonexistent-thing")
+        assert "Invalid input detected at '^' marker" in out
+        assert "^" in out
+
+    def test_unknown_show_command_caret_at_correct_column(self, fake_switch):
+        """Caret appears under the first unknown keyword (after 'show ')."""
+        out = self._run(fake_switch, "show nonexistent-thing")
+        lines = [l for l in out.splitlines() if "^" in l]
+        assert lines, "No caret line found"
+        # The caret should be at position 5 (under 'n' of 'nonexistent')
+        assert lines[0].index("^") == 5
