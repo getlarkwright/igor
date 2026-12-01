@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "igor"
+version = "0.1.0"
+description = "MCP server for reading old network gear over serial console, Telnet and SNMP"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+dependencies = [
+    "mcp[cli]",
+    "pexpect",
+    "pyyaml",
+    "telnetlib3",
+    "pysnmp",
+]
+
+[project.scripts]
+igor = "igor.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/igor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

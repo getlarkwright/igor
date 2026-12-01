@@ -1,0 +1,25 @@
+# Igor device inventory.
+# Each device needs: name, type, console_host, console_port.
+# No passwords here — credentials come from environment variables at run time.
+# Adding a device is a human decision (see safety.md).
+# NEVER add port 1 (TCP 7001) — that is the lab's backbone router.
+#
+# Field reference:
+#   name:          Short identifier used in MCP tool calls.
+#   type:          Device OS family. Supported: edgeos, ios (affects prompt regex).
+#   console_host:  Hostname or IP of the Digi CM 32 console server.
+#   console_port:  Digi port number N (Igor connects to TCP port 7000+N).
+#   description:   Free-text label for humans.
+#
+# Example (commented out — do not leave real gear uncommented without review):
+# - name: example-sw1
+#   type: ios
+#   console_host: digi.example.lan
+#   console_port: 2
+#   description: "Example Cisco switch on digicm1 port 2"
+
+- name: er4
+  type: edgeos
+  console_host: digi.example.lan
+  console_port: 9
+  description: "Demo EdgeRouter-4 on digicm1 port 9 — carries no traffic"

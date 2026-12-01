@@ -1,0 +1,113 @@
+"""Device inventory for Igor.
+
+Usage:
+    load(path)        Load devices.yaml from path. Must be called before get/list_all.
+    get(name)         Return DeviceRecord or raise UnknownDeviceError / PortBlockedError.
+    list_all()        Return all devices whose port is not 1.
+
+Credentials are never stored here. They come from environment variables at
+run time. See tech.md.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from igor.errors import InventoryError, PortBlockedError, UnknownDeviceError
+
+# Module-level store. None means load() has not been called yet.
+_inventory: dict[str, "DeviceRecord"] | None = None
+
+
+@dataclass(frozen=True)
+class DeviceRecord:
+    """A single device from devices.yaml."""
+
+    name: str
+    type: str
+    console_host: str
+    console_port: int
+    description: str = ""
+
+
+def load(path: str | Path) -> None:
+    """Load and validate devices.yaml from *path*.
+
+    Raises InventoryError if the file is absent, unreadable, or cannot be parsed.
+    """
+    global _inventory
+    path = Path(path)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise InventoryError(
+            f"Could not load device inventory: file not found: {path}"
+        )
+    except OSError as exc:
+        raise InventoryError(f"Could not load device inventory: {exc}") from exc
+
+    try:
+        data: list[dict[str, Any]] = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise InventoryError(f"Could not load device inventory: YAML parse error: {exc}") from exc
+
+    if not isinstance(data, list):
+        raise InventoryError(
+            "Could not load device inventory: expected a YAML list of devices"
+        )
+
+    _inventory = {}
+    for item in data:
+        try:
+            record = DeviceRecord(
+                name=str(item["name"]),
+                type=str(item["type"]),
+                console_host=str(item["console_host"]),
+                console_port=int(item["console_port"]),
+                description=str(item.get("description", "")),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise InventoryError(
+                f"Could not load device inventory: malformed entry {item!r}: {exc}"
+            ) from exc
+        _inventory[record.name] = record
+
+
+def _require_loaded() -> dict[str, DeviceRecord]:
+    if _inventory is None:
+        raise InventoryError(
+            "Could not load device inventory: load() has not been called"
+        )
+    return _inventory
+
+
+def get(name: str) -> DeviceRecord:
+    """Return the DeviceRecord for *name*.
+
+    Raises:
+        InventoryError     if load() has not been called.
+        UnknownDeviceError if *name* is not in devices.yaml.
+        PortBlockedError   if the device maps to console port 1 (TCP 7001).
+    """
+    inventory = _require_loaded()
+    if name not in inventory:
+        raise UnknownDeviceError(f"Unknown device: {name}")
+    record = inventory[name]
+    if record.console_port == 1:
+        raise PortBlockedError(
+            f"Port 1 is not available. Device {record.name!r} maps to TCP 7001 "
+            "(the lab backbone router). Igor will not connect to it."
+        )
+    return record
+
+
+def list_all() -> list[DeviceRecord]:
+    """Return all devices whose console port is not 1.
+
+    Raises InventoryError if load() has not been called.
+    """
+    inventory = _require_loaded()
+    return [d for d in inventory.values() if d.console_port != 1]
