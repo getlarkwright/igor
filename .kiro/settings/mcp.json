@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "igor": {
+      "command": "igor",
+      "args": [],
+      "env": {
+        "IGOR_TELNET_USER": "igor",
+        "IGOR_TELNET_PASSWORD": "igor",
+        "IGOR_SNMP_COMMUNITY": "public"
+      }
+    }
+  }
+}

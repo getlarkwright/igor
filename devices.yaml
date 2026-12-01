@@ -16,12 +16,14 @@
 #   snmp_port:     UDP port for SNMP (default 161).
 #   description:   Free-text label for humans.
 
-- name: er4
-  type: edgeos
-  transport: serial
-  console_host: digi.example.lan
-  console_port: 9
-  description: "Demo EdgeRouter-4 on digicm1 port 9 — carries no traffic"
+# er4 is disabled until the demo console port is confirmed (12-01).
+# Uncomment it only after a human checks what is cabled to that port.
+# - name: er4
+#   type: edgeos
+#   transport: serial
+#   console_host: digi.example.lan
+#   console_port: 9
+#   description: "Demo EdgeRouter-4 on digicm1 port 9 — carries no traffic"
 
 - name: fake-switch
   type: ios
