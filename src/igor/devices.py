@@ -28,8 +28,17 @@ class DeviceRecord:
 
     name: str
     type: str
-    console_host: str
-    console_port: int
+    # transport selects which driver to use: "serial" | "telnet"
+    transport: str = "serial"
+    # serial fields
+    console_host: str = ""
+    console_port: int = 0
+    # telnet fields
+    telnet_host: str = ""
+    telnet_port: int = 0
+    # snmp fields (independent of primary transport)
+    snmp_host: str = ""
+    snmp_port: int = 161
     description: str = ""
 
 
@@ -65,8 +74,13 @@ def load(path: str | Path) -> None:
             record = DeviceRecord(
                 name=str(item["name"]),
                 type=str(item["type"]),
-                console_host=str(item["console_host"]),
-                console_port=int(item["console_port"]),
+                transport=str(item.get("transport", "serial")),
+                console_host=str(item.get("console_host", "")),
+                console_port=int(item.get("console_port", 0)),
+                telnet_host=str(item.get("telnet_host", "")),
+                telnet_port=int(item.get("telnet_port", 0)),
+                snmp_host=str(item.get("snmp_host", "")),
+                snmp_port=int(item.get("snmp_port", 161)),
                 description=str(item.get("description", "")),
             )
         except (KeyError, TypeError, ValueError) as exc:

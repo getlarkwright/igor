@@ -1,25 +1,33 @@
 # Igor device inventory.
-# Each device needs: name, type, console_host, console_port.
-# No passwords here — credentials come from environment variables at run time.
+# Each device needs: name, type, transport, plus the fields appropriate for that
+# transport.  Credentials come from environment variables at run time (see tech.md).
 # Adding a device is a human decision (see safety.md).
 # NEVER add port 1 (TCP 7001) — that is the lab's backbone router.
 #
 # Field reference:
 #   name:          Short identifier used in MCP tool calls.
 #   type:          Device OS family. Supported: edgeos, ios (affects prompt regex).
-#   console_host:  Hostname or IP of the Digi CM 32 console server.
-#   console_port:  Digi port number N (Igor connects to TCP port 7000+N).
+#   transport:     "serial" (Digi console) | "telnet" (direct Telnet).
+#   console_host:  Hostname or IP of the Digi CM 32 console server  (serial only).
+#   console_port:  Digi port number N (Igor connects to TCP port 7000+N)  (serial only).
+#   telnet_host:   Hostname or IP for Telnet sessions  (telnet only).
+#   telnet_port:   TCP port for Telnet  (telnet only).
+#   snmp_host:     Hostname or IP for SNMP queries (any transport).
+#   snmp_port:     UDP port for SNMP (default 161).
 #   description:   Free-text label for humans.
-#
-# Example (commented out — do not leave real gear uncommented without review):
-# - name: example-sw1
-#   type: ios
-#   console_host: digi.example.lan
-#   console_port: 2
-#   description: "Example Cisco switch on digicm1 port 2"
 
 - name: er4
   type: edgeos
+  transport: serial
   console_host: digi.example.lan
   console_port: 9
   description: "Demo EdgeRouter-4 on digicm1 port 9 — carries no traffic"
+
+- name: fake-switch
+  type: ios
+  transport: telnet
+  telnet_host: 127.0.0.1
+  telnet_port: 2323
+  snmp_host: 127.0.0.1
+  snmp_port: 1161
+  description: "Fake 2950-style switch — for demos and tests, no real hardware needed"

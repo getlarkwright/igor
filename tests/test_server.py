@@ -183,3 +183,122 @@ class TestRunShowTransportErrors:
             result = server_fns.run_show("sw1", "show version")
         assert isinstance(result, dict)
         assert result["error"]
+
+
+# ---------------------------------------------------------------------------
+# US-6 AC-3 through AC-5 — snmp_get and snmp_walk tools (Tasks 8.1-8.2)
+# ---------------------------------------------------------------------------
+
+SNMP_DEVICE_YAML = textwrap.dedent("""\
+    - name: snmp-sw
+      type: ios
+      transport: telnet
+      telnet_host: 127.0.0.1
+      telnet_port: 2323
+      snmp_host: 127.0.0.1
+      snmp_port: 1161
+      description: "SNMP test switch"
+    - name: blocked
+      type: ios
+      console_host: 10.0.0.1
+      console_port: 1
+      description: "Blocked (port 1)"
+""")
+
+
+@pytest.fixture
+def snmp_server_fns(tmp_path: Path):
+    """Load an inventory with an SNMP-capable device and reload server."""
+    import importlib
+    import igor.devices as devices_mod
+    importlib.reload(devices_mod)
+    p = tmp_path / "snmp_devices.yaml"
+    p.write_text(SNMP_DEVICE_YAML)
+    devices_mod.load(p)
+    import igor.server as server_mod
+    importlib.reload(server_mod)
+    return server_mod
+
+
+class TestSnmpGetTool:
+    def test_snmp_get_success_returns_output_and_summary(self, snmp_server_fns):
+        """US-6 AC-5: snmp_get success returns {output, summary, error:null}."""
+        fake_output = "1.3.6.1.2.1.1.5.0 = OctetString: OLDSW-2950"
+        with patch("igor.transports.snmp.get", return_value=fake_output):
+            result = snmp_server_fns.snmp_get("snmp-sw", "1.3.6.1.2.1.1.5.0")
+        assert result["error"] is None
+        assert result["output"] == fake_output
+        assert result["summary"]
+
+    def test_snmp_get_result_has_expected_keys(self, snmp_server_fns):
+        with patch("igor.transports.snmp.get", return_value="1.3.6.1.2.1.1.5.0 = str: X"):
+            result = snmp_server_fns.snmp_get("snmp-sw", "1.3.6.1.2.1.1.5.0")
+        assert "output" in result
+        assert "summary" in result
+        assert "error" in result
+
+    def test_snmp_get_unknown_device_returns_error(self, snmp_server_fns):
+        """US-6 AC-3: unknown device → error field populated, no SNMP packet."""
+        with patch("igor.transports.snmp.get") as mock_get:
+            result = snmp_server_fns.snmp_get("nonexistent", "1.3.6.1.2.1.1.5.0")
+        assert result["error"]
+        mock_get.assert_not_called()
+
+    def test_snmp_get_transport_error_in_result(self, snmp_server_fns):
+        """US-6 AC-4: IgorError from transport → error field, no raise."""
+        from igor.errors import SnmpError
+        with patch("igor.transports.snmp.get",
+                   side_effect=SnmpError("SNMP timeout on 127.0.0.1")):
+            result = snmp_server_fns.snmp_get("snmp-sw", "1.3.6.1.2.1.1.5.0")
+        assert result["error"]
+        assert "timeout" in result["error"].lower() or "snmp" in result["error"].lower()
+        assert result["output"] == ""
+
+    def test_snmp_get_does_not_raise_on_error(self, snmp_server_fns):
+        """US-6 AC-4: errors are caught and returned, never raised."""
+        from igor.errors import SnmpError
+        with patch("igor.transports.snmp.get", side_effect=SnmpError("bad")):
+            result = snmp_server_fns.snmp_get("snmp-sw", "1.3.6.1.2.1.1.5.0")
+        assert isinstance(result, dict)
+
+
+class TestSnmpWalkTool:
+    def test_snmp_walk_success_returns_output_and_summary(self, snmp_server_fns):
+        """US-6 AC-5: snmp_walk success returns {output, summary, error:null}."""
+        fake_output = "1.3.6.1.2.1.2.2.1.2.1 = str: Fa0/1\n1.3.6.1.2.1.2.2.1.2.2 = str: Fa0/2\n"
+        with patch("igor.transports.snmp.walk", return_value=fake_output):
+            result = snmp_server_fns.snmp_walk("snmp-sw", "1.3.6.1.2.1.2.2.1.2")
+        assert result["error"] is None
+        assert result["output"] == fake_output
+        assert result["summary"]
+
+    def test_snmp_walk_with_explicit_row_limit(self, snmp_server_fns):
+        """US-6 AC-2: snmp_walk passes row_limit to snmp.walk."""
+        with patch("igor.transports.snmp.walk", return_value="row\n") as mock_walk:
+            snmp_server_fns.snmp_walk("snmp-sw", "1.3.6.1.2.1.2.2.1.2", row_limit=5)
+        mock_walk.assert_called_once()
+        _, kwargs = mock_walk.call_args
+        assert kwargs.get("row_limit") == 5
+
+    def test_snmp_walk_unknown_device_returns_error(self, snmp_server_fns):
+        """US-6 AC-3: unknown device → error field populated, no SNMP packet."""
+        with patch("igor.transports.snmp.walk") as mock_walk:
+            result = snmp_server_fns.snmp_walk("nonexistent", "1.3.6.1.2.1.2.2.1.2")
+        assert result["error"]
+        mock_walk.assert_not_called()
+
+    def test_snmp_walk_transport_error_in_result(self, snmp_server_fns):
+        """US-6 AC-4: IgorError from transport → error field, no raise."""
+        from igor.errors import SnmpError
+        with patch("igor.transports.snmp.walk",
+                   side_effect=SnmpError("SNMP timeout")):
+            result = snmp_server_fns.snmp_walk("snmp-sw", "1.3.6.1.2.1.2.2.1.2")
+        assert result["error"]
+        assert result["output"] == ""
+
+    def test_snmp_walk_default_row_limit_is_100(self, snmp_server_fns):
+        """US-6 AC-2: default row_limit is 100."""
+        with patch("igor.transports.snmp.walk", return_value="data\n") as mock_walk:
+            snmp_server_fns.snmp_walk("snmp-sw", "1.3.6.1.2.1.2.2.1.2")
+        _, kwargs = mock_walk.call_args
+        assert kwargs.get("row_limit", 100) == 100

@@ -168,3 +168,113 @@ class TestDeviceRecord:
         assert d.console_host == "10.0.0.1"
         assert d.console_port == 2
         assert d.description == "Test switch"
+
+
+# ---------------------------------------------------------------------------
+# New fields: transport, telnet_host/port, snmp_host/snmp_port (Tasks 1.1-1.3)
+# ---------------------------------------------------------------------------
+
+TELNET_DEVICE_YAML = """\
+- name: fake-sw
+  type: ios
+  transport: telnet
+  telnet_host: 127.0.0.1
+  telnet_port: 2323
+  snmp_host: 127.0.0.1
+  snmp_port: 1161
+  description: "Fake switch"
+"""
+
+SERIAL_TRANSPORT_YAML = """\
+- name: er4
+  type: edgeos
+  transport: serial
+  console_host: digi.example.lan
+  console_port: 9
+  description: "Serial device"
+"""
+
+SNMP_ONLY_YAML = """\
+- name: router1
+  type: ios
+  transport: serial
+  console_host: 10.0.0.1
+  console_port: 2
+  snmp_host: 10.0.0.2
+  snmp_port: 1161
+  description: "Router with SNMP"
+"""
+
+
+class TestTransportFields:
+    """US-5 AC-1, AC-2, AC-3 — DeviceRecord transport and address fields."""
+
+    def test_telnet_transport_populates_telnet_fields(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        p.write_text(TELNET_DEVICE_YAML)
+        load(p)
+        d = get("fake-sw")
+        assert d.transport == "telnet"
+        assert d.telnet_host == "127.0.0.1"
+        assert d.telnet_port == 2323
+
+    def test_telnet_transport_has_empty_console_fields(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        p.write_text(TELNET_DEVICE_YAML)
+        load(p)
+        d = get("fake-sw")
+        assert d.console_host == ""
+        assert d.console_port == 0
+
+    def test_serial_transport_loads_correctly(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        p.write_text(SERIAL_TRANSPORT_YAML)
+        load(p)
+        d = get("er4")
+        assert d.transport == "serial"
+        assert d.console_host == "digi.example.lan"
+        assert d.console_port == 9
+
+    def test_snmp_fields_exposed_regardless_of_transport(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        p.write_text(SNMP_ONLY_YAML)
+        load(p)
+        d = get("router1")
+        assert d.snmp_host == "10.0.0.2"
+        assert d.snmp_port == 1161
+
+    def test_telnet_device_snmp_fields(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        p.write_text(TELNET_DEVICE_YAML)
+        load(p)
+        d = get("fake-sw")
+        assert d.snmp_host == "127.0.0.1"
+        assert d.snmp_port == 1161
+
+    def test_missing_transport_defaults_to_serial(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        # Legacy-style entry without transport field
+        p.write_text(
+            "- name: old\n  type: ios\n  console_host: 10.0.0.1\n"
+            "  console_port: 3\n  description: legacy\n"
+        )
+        load(p)
+        d = get("old")
+        assert d.transport == "serial"
+
+    def test_missing_snmp_port_defaults_to_161(self, tmp_path):
+        from igor.devices import load, get
+        p = tmp_path / "devices.yaml"
+        p.write_text(
+            "- name: sw\n  type: ios\n  console_host: 10.0.0.1\n"
+            "  console_port: 2\n  snmp_host: 10.0.0.1\n"
+        )
+        load(p)
+        d = get("sw")
+        assert d.snmp_port == 161

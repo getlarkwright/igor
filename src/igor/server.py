@@ -1,17 +1,22 @@
 """Igor MCP server.
 
-Exposes two tools over stdio using FastMCP:
+Exposes tools over stdio using FastMCP:
   list_devices   — returns the device inventory (port-1 devices excluded)
-  run_show       — runs a read-only "show ..." command on a named device
+  run_show       — runs a read-only show command on a named device
+  snmp_get       — SNMP GET for a single OID
+  snmp_walk      — SNMP WALK for an OID subtree
 
 Data flow for run_show:
   1. devices.get(name)         → DeviceRecord or error
   2. allowlist.check(command)  → None or RefusedError → return refusal dict
-  3. serial.run(device, cmd)   → raw output string or transport error
+  3. dispatch on device.transport:
+       "serial"  → serial.run(device, cmd)
+       "telnet"  → telnet.run(device, cmd)
+       other     → UnknownTransportError
   4. return { output, summary, error }
 
 All IgorErrors are caught here and returned as structured dicts; they never
-propagate to FastMCP as unhandled exceptions (US-6 AC-4).
+propagate to FastMCP as unhandled exceptions.
 """
 from __future__ import annotations
 
@@ -23,8 +28,10 @@ from mcp.server.fastmcp import FastMCP
 
 import igor.devices as devices
 from igor.allowlist import check as allowlist_check
-from igor.errors import IgorError, RefusedError
+from igor.errors import IgorError, RefusedError, UnknownTransportError
 import igor.transports.serial as serial
+import igor.transports.telnet as telnet
+import igor.transports.snmp as snmp
 
 # ---------------------------------------------------------------------------
 # Boot-time setup
@@ -33,7 +40,6 @@ import igor.transports.serial as serial
 # The inventory is loaded lazily by main() (or by a test fixture before
 # calling the tool functions directly).  Tool calls surface InventoryError
 # if load() was never called.
-
 
 
 # ---------------------------------------------------------------------------
@@ -51,8 +57,8 @@ mcp = FastMCP("igor")
 def list_devices() -> list[dict[str, Any]]:
     """Return all devices in the inventory, excluding port-1 devices.
 
-    Returns a list of dicts with keys: name, type, console_host,
-    console_port, description.
+    Returns a list of dicts with keys: name, type, transport, console_host,
+    console_port, telnet_host, telnet_port, snmp_host, snmp_port, description.
     """
     try:
         records = devices.list_all()
@@ -62,8 +68,13 @@ def list_devices() -> list[dict[str, Any]]:
         {
             "name": r.name,
             "type": r.type,
+            "transport": r.transport,
             "console_host": r.console_host,
             "console_port": r.console_port,
+            "telnet_host": r.telnet_host,
+            "telnet_port": r.telnet_port,
+            "snmp_host": r.snmp_host,
+            "snmp_port": r.snmp_port,
             "description": r.description,
         }
         for r in records
@@ -104,9 +115,17 @@ def run_show(device_name: str, command: str) -> dict[str, Any]:
         result["summary"] = exc.message
         return result
 
-    # Step 3: run command via serial transport
+    # Step 3: dispatch on transport
     try:
-        raw_output = serial.run(device, command)
+        transport_name = device.transport
+        if transport_name == "serial":
+            raw_output = serial.run(device, command)
+        elif transport_name == "telnet":
+            raw_output = telnet.run(device, command)
+        else:
+            raise UnknownTransportError(
+                f"Unknown transport: {transport_name!r} on device {device_name!r}"
+            )
     except IgorError as exc:
         result["error"] = exc.message
         result["summary"] = f"Error on {device_name}: {exc.message}"
@@ -117,7 +136,7 @@ def run_show(device_name: str, command: str) -> dict[str, Any]:
         result["summary"] = msg
         return result
 
-    # Step 4: build result (US-6 AC-3, US-5 AC-3)
+    # Step 4: build result
     result["output"] = raw_output
     result["summary"] = (
         f"Command '{command}' on {device_name} completed successfully. "
@@ -127,7 +146,91 @@ def run_show(device_name: str, command: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Entry point (US-6 AC-5 — stdio transport)
+# Tool: snmp_get
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def snmp_get(device_name: str, oid: str) -> dict[str, Any]:
+    """Send an SNMPv2c GET for *oid* on *device_name*.
+
+    Returns a dict with:
+      output  — '<oid> = <type>: <value>' string
+      summary — one-line description
+      error   — error message if anything went wrong, else None
+    """
+    result: dict[str, Any] = {"output": "", "summary": "", "error": None}
+
+    # Step 1: resolve device
+    try:
+        device = devices.get(device_name)
+    except IgorError as exc:
+        result["error"] = exc.message
+        result["summary"] = exc.message
+        return result
+
+    # Step 2: run SNMP GET
+    try:
+        raw_output = snmp.get(device, oid)
+    except IgorError as exc:
+        result["error"] = exc.message
+        result["summary"] = f"SNMP GET error on {device_name}: {exc.message}"
+        return result
+    except Exception as exc:
+        msg = f"Unexpected SNMP error on {device_name}: {exc}"
+        result["error"] = msg
+        result["summary"] = msg
+        return result
+
+    result["output"] = raw_output
+    result["summary"] = f"SNMP GET {oid} on {device_name} succeeded."
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Tool: snmp_walk
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def snmp_walk(device_name: str, oid: str, row_limit: int = 100) -> dict[str, Any]:
+    """Walk the OID subtree *oid* on *device_name*.
+
+    Returns a dict with:
+      output  — one row per line, truncated at row_limit
+      summary — one-line description
+      error   — error message if anything went wrong, else None
+    """
+    result: dict[str, Any] = {"output": "", "summary": "", "error": None}
+
+    # Step 1: resolve device
+    try:
+        device = devices.get(device_name)
+    except IgorError as exc:
+        result["error"] = exc.message
+        result["summary"] = exc.message
+        return result
+
+    # Step 2: run SNMP WALK
+    try:
+        raw_output = snmp.walk(device, oid, row_limit=row_limit)
+    except IgorError as exc:
+        result["error"] = exc.message
+        result["summary"] = f"SNMP WALK error on {device_name}: {exc.message}"
+        return result
+    except Exception as exc:
+        msg = f"Unexpected SNMP error on {device_name}: {exc}"
+        result["error"] = msg
+        result["summary"] = msg
+        return result
+
+    result["output"] = raw_output
+    result["summary"] = f"SNMP WALK {oid} on {device_name} succeeded."
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Entry point
 # ---------------------------------------------------------------------------
 
 

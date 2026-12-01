@@ -45,3 +45,11 @@ class MissingCredentialError(IgorError):
 
 class InventoryError(IgorError):
     """Raised when devices.yaml is absent or cannot be parsed."""
+
+
+class SnmpError(IgorError):
+    """Raised when an SNMP operation fails (agent error, timeout, noSuchObject)."""
+
+
+class UnknownTransportError(IgorError):
+    """Raised when device.transport is not a known value."""

@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 igor = "igor.server:main"
+igor-fake-switch = "igor.fake.switch:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/igor"]
