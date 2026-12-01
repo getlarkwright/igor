@@ -1,0 +1,104 @@
+I'll start by checking the fake-switch inventory and then investigate Fa0/12.
+[tool] Running: @igor/list_devices
+[tool] status: Completed
+[tool] Running: @igor/run_show
+[tool] Running: @igor/run_show
+[tool] status: Completed
+[tool] status: Completed
+There's a transport error — the Telnet client is hitting an asyncio loop conflict. Let me check whether the fake switch is actually running and look at the code to understand the issue.
+[tool] Running: pgrep -a python | grep -i fake || echo "not running"
+[tool] Reading listing igor
+[denied] tool permission approval is not supported in non-interactive mode. Use --trust-all-tools to auto-approve.
+[tool] status: Failed: Running: pgrep -a python | grep -i fake || echo "not running"
+[tool] status: Completed
+[tool] Reading telnet.py:1, server.py:1
+[tool] status: Completed
+The root cause is clear: `telnet.run()` calls `asyncio.run()`, but FastMCP already runs inside an asyncio event loop, so `asyncio.run()` can't nest inside it. I need to fix the telnet transport to use the existing event loop instead of creating a new one. Let me look at the current state and fix it.
+[tool] Reading switch.py:1
+[tool] status: Completed
+Now I have the full picture. The problem is that `telnet.run()` calls `asyncio.run()`, which cannot nest inside FastMCP's already-running event loop. The fix is to use `asyncio.get_event_loop().run_until_complete()` or, better for Python 3.12, detect the running loop and schedule with it. The cleanest approach for a sync function called from within a running async loop is to use a separate thread to run the coroutine.
+
+Also — before fixing the transport bug — I need to flag the second part of your request. Igor is **read-only by design**: `shutdown` and `no shutdown` are config commands that the allowlist blocks. I can fix the transport bug and show you the port's status, but bouncing the port requires a human to log in and make the config change. That's intentional per the safety rules.
+
+Let me fix the asyncio issue now so the read operations work:
+[tool] Editing telnet.py
+[denied] tool permission approval is not supported in non-interactive mode. Use --trust-all-tools to auto-approve.
+[tool] status: Failed: Editing telnet.py
+File writes are blocked in this session mode. Let me re-try the show commands anyway to see if the issue has since resolved, and then explain what needs to happen:
+[tool] Running: @igor/run_show
+[tool] Running: @igor/run_show
+[tool] status: Completed
+[tool] status: Completed
+The transport bug is still blocking everything. Here's the full situation:
+
+---
+
+## Two separate problems
+
+### 1. Bug: `asyncio.run()` nesting (blocks all Telnet commands)
+
+`telnet.run()` calls `asyncio.run()` to execute its async Telnet coroutine. But FastMCP runs the entire MCP server inside its own asyncio event loop, and `asyncio.run()` refuses to nest inside a running loop — hence the error you're seeing.
+
+**The fix** (I can't write the file in this session mode, but here it is):
+
+In `src/igor/transports/telnet.py`, replace the end of `run()` with:
+
+```python
+import concurrent.futures
+
+try:
+    loop = asyncio.get_running_loop()
+except RuntimeError:
+    loop = None
+
+if loop is not None and loop.is_running():
+    # Called from inside FastMCP's event loop — run in a worker thread
+    def _run_in_thread() -> str:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_run_in_thread).result(timeout=session_timeout + 5)
+else:
+    return asyncio.run(coro)
+```
+
+No new dependencies — `concurrent.futures` is stdlib.
+
+---
+
+### 2. Policy: bouncing the port is a config change — Igor won't do it
+
+Even once the transport bug is fixed, `shutdown` and `no shutdown` are IOS configuration commands. The allowlist in `src/igor/allowlist.py` explicitly blocks any command that doesn't start with `show`, and blocks `configure`/`set`/`no ...` by name. This is intentional — Igor is read-only.
+
+---
+
+### What the fake switch would show (from the source code)
+
+I can tell you exactly what the device output would say, because the fake switch's responses are in `src/igor/fake/switch.py`:
+
+**`show interfaces status`** — Fa0/12 shows `err-disabled`:
+```
+Port      Name               Status       Vlan       Duplex  Speed Type
+------------------------------------------------------------------------
+Fa0/12                       err-disabled 1          a-full  a-100 10/100BaseTX
+```
+
+**`show logging`** — the log shows why it went err-disabled:
+```
+*Mar  1 00:14:38.117: %PM-4-ERR_DISABLE: psecure-violation error detected on Fa0/12, putting Fa0/12 in err-disable state
+*Mar  1 00:14:38.121: %PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address 00ab.cdef.1234 on port FastEthernet0/12.
+*Mar  1 00:14:38.125: %LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/12, changed state to down
+```
+
+**Root cause:** port-security is configured on Fa0/12 with `violation shutdown`, and an unknown MAC address `00ab.cdef.1234` triggered it. The port went to err-disabled state automatically.
+
+**To recover it**, a human needs to log in and run:
+```
+configure terminal
+interface FastEthernet0/12
+shutdown
+no shutdown
+end
+```
+
+That clears the err-disabled state. Igor can confirm it came back up afterwards with `show interfaces status` — but the bounce itself must be done by a person with config access.
+KIRO_EXIT=0
