@@ -54,6 +54,111 @@ def _run_with_fake(command: str = "show interfaces", device: DeviceRecord = FAKE
 
 
 # ---------------------------------------------------------------------------
+# Exact prompt matching — output line ending in "$" must not stop collection
+# ---------------------------------------------------------------------------
+
+class TestExactPromptMatchSerial:
+    def test_line_ending_in_dollar_not_mistaken_for_prompt(self):
+        """A line of output ending in '$' must not terminate collection early.
+
+        The transport captures the exact prompt at login time (e.g. "$ ") and
+        must only stop collecting when that full string appears on a line by
+        itself, not when any line of output happens to end in '$'.
+        """
+        import sys
+        import os as _os
+        from pathlib import Path
+
+        # Write a custom fake console script that emits a poisoned output line
+        # (ending in "$") before the real prompt.
+        FAKE_SCRIPT = r"""
+import os, sys, tty, termios
+
+DIGI_PW = "password: "
+LOGIN = "login: "
+DEVICE_PW = "Password: "
+OP_PROMPT = "$ "
+
+out = os.fdopen(sys.stdout.fileno(), "wb", buffering=0)
+inp = os.fdopen(sys.stdin.fileno(), "rb", buffering=0)
+
+old_attrs = None
+try:
+    old_attrs = termios.tcgetattr(sys.stdin.fileno())
+    tty.setcbreak(sys.stdin.fileno())
+except termios.error:
+    pass
+
+def send(s):
+    out.write(s.encode()); out.flush()
+
+def recv_line():
+    buf = b""
+    while True:
+        ch = inp.read(1)
+        if not ch or ch in (b"\n", b"\r"):
+            return buf.decode(errors="replace").strip()
+        buf += ch
+
+try:
+    send(DIGI_PW); recv_line()
+    send("\r\n" + LOGIN); recv_line()
+    send(DEVICE_PW); recv_line()
+    send("\r\n" + OP_PROMPT); cmd = recv_line()
+    # Emit a line that ends in "$" (looks like a prompt if regex is loose),
+    # then more content, then the real prompt.
+    send("\r\nset variable=$value\r\nhostname er4\r\n" + OP_PROMPT)
+    recv_line()  # consume exit
+    send("\r\n" + LOGIN)
+finally:
+    if old_attrs is not None:
+        try:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_attrs)
+        except termios.error:
+            pass
+"""
+
+        def poisoned_spawn(_cmd, *args, **kwargs):
+            import pexpect
+            from pathlib import Path
+            src_dir = str(Path(__file__).parents[1] / "src")
+            env = _os.environ.copy()
+            existing = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = f"{src_dir}:{existing}" if existing else src_dir
+            return pexpect.spawn(
+                sys.executable,
+                ["-c", FAKE_SCRIPT],
+                encoding="utf-8",
+                timeout=5,
+                env=env,
+            )
+
+        import os
+        from unittest.mock import patch
+        from igor.devices import DeviceRecord
+        from igor.transports.serial import run
+
+        device = DeviceRecord(
+            name="er4",
+            type="edgeos",
+            console_host="fake-digi",
+            console_port=9,
+            description="Test device",
+        )
+        env = {
+            "IGOR_DIGI_PASSWORD": "d",
+            "IGOR_DEVICE_USER": "u",
+            "IGOR_DEVICE_PASSWORD": "p",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            output = run(device, "show interfaces", spawn_fn=poisoned_spawn, session_timeout=5)
+
+        # Both lines must be present — the "$" line must not have cut off "hostname er4"
+        assert "hostname er4" in output
+        assert "set variable=" in output
+
+
+# ---------------------------------------------------------------------------
 # US-4 AC-1 — normal command execution
 # ---------------------------------------------------------------------------
 

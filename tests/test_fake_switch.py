@@ -227,12 +227,13 @@ class TestShowCommands:
         assert "FastEthernet0/12" in out or "Fa0/12" in out
 
     def test_show_logging_contains_port_security(self, fake_switch):
-        """US-1 AC-8: show logging mentions Fa0/12 and port-security."""
+        """US-1 AC-8: show logging mentions Fa0/12 and a port-security event."""
         out = self._run_command(fake_switch, "show logging")
         lower = out.lower()
         assert "fa0/12" in lower or "fastethernet0/12" in lower
-        assert "port-security" in lower or "port security" in lower
-        assert "err-disabled" in lower or "errdisabled" in lower
+        # The real IOS log text uses PORT_SECURITY and psecure, not "port-security"
+        assert "port_security" in lower or "psecure" in lower
+        assert "err-disabled" in lower or "errdisabled" in lower or "err_disable" in lower
 
     def test_show_mac_address_table_has_entries(self, fake_switch):
         """US-1 AC-9: show mac address-table has MAC entries not on Fa0/12."""
@@ -268,20 +269,45 @@ class TestShowCommands:
 
 class TestPagerFlow:
     def test_pager_pauses_at_twenty_lines(self, fake_switch):
-        """US-1 AC-13: responses >20 lines produce --More-- before the rest."""
-        # show running-config is long enough to trigger pager
+        """US-1 AC-13: responses >20 lines produce --More-- before the rest.
+
+        Asserts the first pause happens after exactly 20 lines, then keeps
+        answering --More-- until the final prompt arrives.
+        """
         sess = _TelnetSession("127.0.0.1", fake_switch.telnet_port)
         try:
             _login(sess)
             sess.send_line("show running-config")
-            # First chunk should contain --More-- before the prompt
+
+            # Collect the first chunk up to and including the first --More--
             first = sess.recv_until_text("--More--")
             assert "--More--" in first
-            # Send space to advance
+
+            # Count the content lines before the --More-- marker.
+            # Strip the marker itself and any trailing whitespace, then count
+            # non-empty lines.  The pager emits exactly _PAGE_SIZE (20) lines
+            # per page.
+            content_before_more = first.split("--More--")[0]
+            # Count every line the switch sent, blank ones included: a real
+            # IOS page is 20 lines whether or not some of them are empty.
+            # The first piece is the end of the command line, not output.
+            content_lines = content_before_more.split("\r\n")[1:-1]
+            assert len(content_lines) == 20, (
+                f"Expected 20 lines before first --More--, got {len(content_lines)}: "
+                f"{content_lines}"
+            )
+
+            # Keep answering --More-- until the prompt appears.
+            # We may have several pages to drain before "OLDSW-2950>" arrives.
             sess.send_bytes(b" ")
-            # Eventually get the prompt back
-            rest = sess.recv_until_text("OLDSW-2950>")
-            assert "OLDSW-2950>" in rest
+            while True:
+                chunk = sess.recv_until_text("OLDSW-2950>", "--More--")
+                if "--More--" in chunk and "OLDSW-2950>" not in chunk:
+                    sess.send_bytes(b" ")
+                else:
+                    # Got the final prompt
+                    assert "OLDSW-2950>" in chunk
+                    break
         finally:
             sess.close()
 

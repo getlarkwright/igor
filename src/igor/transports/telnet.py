@@ -138,6 +138,19 @@ async def _run_async(
                 f"Timeout on {device.name} waiting for {pattern.pattern!r}"
             )
 
+    def _extract_prompt(buf: str) -> re.Pattern:
+        """Return a pattern that matches exactly the last non-empty line of *buf*.
+
+        After the login handshake the device has printed something like
+        "OLDSW-2950>" or "OLDSW-2950#".  We capture that exact string and
+        require it to appear anchored at the start of a line so that a line of
+        output that merely *ends* with ">" (e.g. "enable password <removed>")
+        does not look like a prompt.
+        """
+        lines = [l.strip() for l in buf.splitlines() if l.strip()]
+        prompt_text = lines[-1] if lines else ">"
+        return re.compile(r"^" + re.escape(prompt_text) + r"\s*$", re.MULTILINE)
+
     async def send(text: str) -> None:
         if isinstance(writer, asyncio.StreamWriter):
             writer.write(text.encode())
@@ -161,7 +174,12 @@ async def _run_async(
         await send(password + "\r\n")
 
         # --- WAIT_OP_PROMPT ---
-        await recv_until(_OP_PROMPT_RE, session_timeout)
+        login_buf = await recv_until(_OP_PROMPT_RE, session_timeout)
+
+        # Build an exact-match pattern from the prompt the device just sent.
+        # This prevents a line of output that merely ends in ">" (e.g.
+        # "enable password <removed>") from being mistaken for the prompt.
+        prompt_re = _extract_prompt(login_buf)
 
         # --- SEND COMMAND ---
         await send(command + "\r\n")
@@ -187,9 +205,9 @@ async def _run_async(
                         await send(" ")
                         continue
 
-                    if _OP_PROMPT_RE.search(buf):
+                    if prompt_re.search(buf):
                         # Strip the trailing op-mode prompt from output
-                        buf = _OP_PROMPT_RE.sub("", buf)
+                        buf = prompt_re.sub("", buf)
                         break
         except asyncio.TimeoutError:
             raise SessionTimeoutError(

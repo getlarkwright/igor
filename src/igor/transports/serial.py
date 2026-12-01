@@ -139,11 +139,24 @@ def run(
                 f"(device: {device.name})"
             )
 
+        # Build an exact-match pattern from the prompt pexpect just matched.
+        # child.after is the text that matched _OP_PROMPT_RE (e.g. "ubnt@er4:~$").
+        # We escape it and anchor it so a line of output that merely ends in
+        # "$" or "#" (e.g. a shell variable reference) is not mistaken for
+        # the prompt.
+        _raw_prompt = (child.after or "").strip()
+        if _raw_prompt:
+            _prompt_re = re.compile(
+                r"^" + re.escape(_raw_prompt) + r"\s*$", re.MULTILINE
+            )
+        else:
+            _prompt_re = _OP_PROMPT_RE  # fallback: should not happen on real gear
+
         child.sendline(command)
 
         # ----- State: COLLECT_OUTPUT -----
         while True:
-            patterns = [_PAGER_RE, _OP_PROMPT_RE]
+            patterns = [_PAGER_RE, _prompt_re]
             try:
                 idx = child.expect(patterns, timeout=session_timeout)
             except pexpect.TIMEOUT:
@@ -166,7 +179,7 @@ def run(
         child.sendline("exit")
         try:
             idx = child.expect(
-                [_DEVICE_LOGIN_RE, _OP_PROMPT_RE], timeout=session_timeout
+                [_DEVICE_LOGIN_RE, _prompt_re], timeout=session_timeout
             )
         except pexpect.TIMEOUT:
             # Best-effort: proceed to close

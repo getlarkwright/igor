@@ -70,6 +70,85 @@ DUMMY_ENV = {
 
 
 # ---------------------------------------------------------------------------
+# Exact prompt matching — output line ending in ">" must not stop collection
+# ---------------------------------------------------------------------------
+
+class TestExactPromptMatch:
+    def test_line_ending_in_prompt_char_not_mistaken_for_prompt(self):
+        """A line of output that ends in '>' must not be treated as the prompt.
+
+        The transport must capture the exact prompt text at login time
+        (e.g. 'OLDSW-2950>') and only stop collecting when it sees that
+        specific string on a line by itself, not any line that ends in '>'.
+        """
+        import asyncio
+        import igor.transports.telnet as telnet
+        from igor.devices import DeviceRecord
+
+        # Build a fake server that injects a line ending in '>' inside the
+        # command output, then sends the real prompt at the end.
+        async def poisoned_server(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            def w(s: str):
+                writer.write(s.encode())
+
+            w("Username: ")
+            await writer.drain()
+            await reader.read(256)        # consume username
+
+            w("Password: ")
+            await writer.drain()
+            await reader.read(256)        # consume password
+
+            # Login complete — send the real prompt
+            w("\r\nOLDSW-2950>")
+            await writer.drain()
+            await reader.read(256)        # consume command
+
+            # Command output: first line ends in '>', which looks like a prompt
+            # if the transport uses a loose "> $" regex.
+            w("\r\nenable password <removed>\r\nhostname OLDSW-2950\r\nOLDSW-2950>")
+            await writer.drain()
+
+            # Drain exit command and close
+            try:
+                await asyncio.wait_for(reader.read(256), timeout=1)
+            except asyncio.TimeoutError:
+                pass
+            writer.close()
+
+        # Spin up an ephemeral server on a free port
+        port = _free_tcp_port()
+
+        async def _run_server():
+            srv = await asyncio.start_server(poisoned_server, "127.0.0.1", port)
+            async with srv:
+                await asyncio.wait_for(srv.serve_forever(), timeout=5)
+
+        import threading
+        loop = asyncio.new_event_loop()
+        srv_thread = threading.Thread(
+            target=lambda: loop.run_until_complete(_run_server()), daemon=True
+        )
+        srv_thread.start()
+        time.sleep(0.1)
+
+        device = DeviceRecord(
+            name="test-sw",
+            type="ios",
+            transport="telnet",
+            telnet_host="127.0.0.1",
+            telnet_port=port,
+        )
+        with patch.dict(os.environ, DUMMY_ENV, clear=False):
+            output = telnet.run(device, "show running-config", session_timeout=3)
+
+        # Both lines of real output must be present
+        assert "hostname OLDSW-2950" in output
+        # The imposter line must also be present (not truncated)
+        assert "enable password" in output
+
+
+# ---------------------------------------------------------------------------
 # US-3 AC-5: normal command execution returns expected output
 # ---------------------------------------------------------------------------
 
