@@ -21,7 +21,7 @@ from igor.fake.console import (
     PAGE2,
     spawn_fake_console,
 )
-from igor.transports.serial import run
+from igor.transports.serial import run, _build_ssh_cmd
 
 # ---------------------------------------------------------------------------
 # Shared fixture device record
@@ -114,6 +114,61 @@ class TestCleanLogout:
         child = spawned[0]
         # Child should be closed (isalive() == False) after run() returns
         assert not child.isalive(), "pexpect child still running after run()"
+
+
+# ---------------------------------------------------------------------------
+# TCP port computation — ports ≥ 10 must not collapse digits (e.g. 70010, not
+# the broken f"700{port}" which produces the five-character string "70010").
+# ---------------------------------------------------------------------------
+
+class TestTCPPortComputation:
+    def _port_from_cmd(self, console_port: int) -> str:
+        """Return the -p argument that _build_ssh_cmd produces."""
+        device = DeviceRecord(
+            name="test",
+            type="edgeos",
+            console_host="digi",
+            console_port=console_port,
+            description="",
+        )
+        cmd = _build_ssh_cmd(device)
+        # cmd is "ssh ... -p <port> <host>"
+        parts = cmd.split()
+        p_idx = parts.index("-p")
+        return parts[p_idx + 1]
+
+    def test_port_10_is_7010(self):
+        assert self._port_from_cmd(10) == "7010"
+
+    def test_port_32_is_7032(self):
+        assert self._port_from_cmd(32) == "7032"
+
+    def test_port_9_is_7009(self):
+        # Regression: single-digit ports still work.
+        assert self._port_from_cmd(9) == "7009"
+
+    def test_port_busy_message_port_10(self):
+        """PortBusyError message must show 7010, not 70010."""
+
+        def dead_spawn(cmd, *args, **kwargs):
+            child = MagicMock()
+            child.expect.side_effect = pexpect.EOF("refused")
+            child.isalive.return_value = False
+            child.close = MagicMock()
+            return child
+
+        device = DeviceRecord(
+            name="test",
+            type="edgeos",
+            console_host="digi",
+            console_port=10,
+            description="",
+        )
+        with patch.dict(os.environ, DUMMY_ENV, clear=False):
+            with pytest.raises(PortBusyError) as exc_info:
+                run(device, "show version", spawn_fn=dead_spawn)
+        assert "7010" in exc_info.value.message
+        assert "70010" not in exc_info.value.message
 
 
 # ---------------------------------------------------------------------------

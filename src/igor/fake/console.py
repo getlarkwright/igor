@@ -121,13 +121,23 @@ def spawn_fake_console(
     The first positional argument (the SSH command string) is ignored.
     """
     import pexpect  # local import — not needed at module load in production
+    from pathlib import Path
+
+    # The subprocess needs src/ on PYTHONPATH so it can import igor.
+    # conftest.py adds src/ to sys.path for the test process only; that
+    # doesn't propagate to child processes spawned by pexpect.
+    src_dir = str(Path(__file__).parents[2])  # .../igor/src
+    env = os.environ.copy()
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{src_dir}:{existing}" if existing else src_dir
 
     # Spawn *this* module as a subprocess.
     child = pexpect.spawn(
         sys.executable,
-        ["-c", f"from igor.fake.console import _run_fake_console; _run_fake_console()"],
+        ["-c", "from igor.fake.console import _run_fake_console; _run_fake_console()"],
         encoding="utf-8",
         timeout=10,
+        env=env,
     )
     return child
 

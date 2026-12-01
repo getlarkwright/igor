@@ -92,12 +92,12 @@ def run(
         except pexpect.EOF:
             raise PortBusyError(
                 f"port busy: could not connect to {device.console_host} "
-                f"port 700{device.console_port}"
+                f"port {7000 + device.console_port}"
             )
         except pexpect.TIMEOUT:
             raise SessionTimeoutError(
                 f"Timeout waiting for Digi password prompt on "
-                f"{device.console_host}:700{device.console_port}"
+                f"{device.console_host}:{7000 + device.console_port}"
             )
 
         child.sendline(digi_pw)
