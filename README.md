@@ -1,26 +1,23 @@
 # Igor
 
-Igor is an MCP server that lets an AI agent read old network gear the way a network tech does: through a serial console server, over Telnet, and over SNMP v2c. It is read-only by design — an allowlist in code blocks any command that would change a device.
+Igor is an MCP server that lets an AI agent read old network gear the way a network tech does: through a serial console server, over Telnet and over SNMP v2c. It can only read. An allowlist in code refuses any command that would change a device, before a connection is even opened.
 
-Built for Kiroween 2026 (Frankenstein category). License: Apache-2.0.
-
----
+Built for Kiroween 2026, Frankenstein category. License: Apache-2.0.
 
 ## Try it in 2 minutes
 
-You need Python 3.12+ and git.
+You need Python 3.12 or newer and git. No hardware.
 
 ```bash
-git clone https://github.com/jamesdmurphy/igor.git
+git clone https://github.com/getlarkwright/igor.git
 cd igor
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e .
-igor-fake-switch                 # starts fake Telnet switch on 127.0.0.1:2323
-                                 # and fake SNMP agent on 127.0.0.1:1161
+igor-fake-switch                 # fake 2950 switch: Telnet 127.0.0.1:2323, SNMP 127.0.0.1:1161
 ```
 
-In a second terminal, point your MCP client at Igor. For Kiro, add this to `.kiro/settings/mcp.json`:
+In a second terminal, point your MCP client at Igor. For Kiro, this goes in `.kiro/settings/mcp.json` (it's already in the repo):
 
 ```json
 {
@@ -38,76 +35,68 @@ In a second terminal, point your MCP client at Igor. For Kiro, add this to `.kir
 }
 ```
 
-Then ask the agent: *"What is wrong with Fa0/12 on OLDSW-2950?"* The fake switch has a port-security violation baked in, so there is a real answer to find.
+Then ask the agent: "Why is Fa0/12 down on fake-switch?" The fake switch has a port-security violation built in, so there's a real answer to find. Then ask it to fix the port and watch Igor refuse.
 
-The fake switch does not need any hardware or credentials beyond what is shown above. Everything in the demo runs locally.
+Those credentials only open the fake switch. Everything in the demo runs on your machine.
 
----
+## What Igor can do
 
-## What Igor can and cannot do
+- Run `show` commands on a device over a serial console server or Telnet.
+- Filter output with `| include`, `| match` or `| no-more`.
+- Read SNMP values with GET and WALK.
 
-**Can do**
-
-- Run any `show` command on a device over serial console, Telnet, or SNMP GET/WALK.
-- Pipe output through `| include`, `| match`, or `| no-more`.
-- Answer SNMP GET and GETNEXT.
-
-**Cannot do — refused before anything touches the wire**
+## What Igor refuses
 
 The gate in `src/igor/allowlist.py` checks every command before a connection is opened. These are always refused:
 
-- `configure`, `conf t` — configuration mode
-- `set`, `delete`, `commit`, `save` — EdgeOS write operations
-- `write`, `copy`, `erase` — IOS write operations
-- `reload`, `reboot` — restarts
-- `clear`, `debug`, `shutdown`, `no ...` — state-changing IOS commands
+- `configure` and `conf t` (configuration mode)
+- `set`, `delete`, `commit`, `save` (EdgeOS changes)
+- `write`, `copy`, `erase` (IOS changes)
+- `reload`, `reboot`
+- `clear`, `debug`, `shutdown`, `no ...`
 - Shell escapes: `sudo`, `bash`, `sh`, `!`, backticks, `$(`
-- Command chaining: `;`, `&&`, `||`, newlines, or any pipe not in the allowed list
-- SNMP SET — refused at the protocol layer; the agent never constructs a SET PDU
+- Chaining: `;`, `&&`, `||`, newlines, or any pipe not listed above
+- SNMP SET. Igor has no code that can build a SET request, so it can't send one.
 
-A refused command returns a plain-English explanation naming the rule it hit, for example:
+A refusal names the rule it hit:
 
 ```
 Refused: "configure" changes the device. Igor is read-only.
 ```
 
-Igor never tries the refused command another way.
+Igor never tries a refused command another way. There's a real log of an agent hitting this in `docs/demo-logs/2026-12-01-blocked-configure.txt`.
 
----
+## How it was built
 
-## How it's built
+Kiro wrote Igor. The three steering files in `.kiro/steering/` set the product, the stack and the safety rules, and Kiro reads them on every run. The two specs in `.kiro/specs/` (serial console, then fake switch with Telnet and SNMP) have the requirements, design and task lists that Kiro worked from.
 
-**Kiro steering files** (`.kiro/steering/`) define the product, the safety rules, and the stack in three short Markdown files. Kiro reads them on every run, so every generated change knows the constraints.
+Kiro CLI ran with permission to read and write files only, so it couldn't run commands or reach real gear while it built. Claude Code, an AI coding assistant, ran the tests, reviewed the changes and sent each failure back to Kiro with its cause. Every commit message says who made it, so the history shows each Kiro run and each fix.
 
-**Two specs** (`.kiro/specs/`) describe the two main features — the serial console transport and the fake switch — as requirements, design, and task lists. Kiro used these to generate the initial implementation; a human reviewed each diff before it was committed.
+The first real agent run found a bug no unit test caught: the Telnet code started its own asyncio loop inside the MCP server's loop, so every call failed over MCP. The fix came with end-to-end tests that go through the real MCP server.
 
-**Git history** shows every Kiro session and every human review fix as separate commits, so a judge can follow the full build sequence.
+## The fake switch
 
-**The fake switch** (`src/igor/fake/switch.py`) runs a Cisco IOS 12.1 (2950-style) Telnet server and a raw SNMPv2c UDP agent in a single asyncio event loop. It has a port-security violation baked into Fa0/12 — err-disabled, violation count 1, last source MAC 00ab.cdef.1234 — with consistent output across `show interfaces`, `show port-security`, `show errdisable recovery`, `show interfaces status err-disabled`, `show logging`, and `show running-config`. It accepts case-insensitive commands and the common `Fa` abbreviation for `FastEthernet`. Unknown `show` commands return the IOS caret-style error:
+`src/igor/fake/switch.py` is a Cisco 2950-style switch running IOS 12.1. It has a Telnet server and an SNMP v2c agent, and it only listens on 127.0.0.1. Port Fa0/12 is err-disabled after a port-security violation (one violation, last source MAC 00ab.cdef.1234), and `show interfaces`, `show port-security`, `show errdisable recovery`, `show logging` and `show running-config` all tell the same story. Unknown commands get the real IOS error:
 
 ```
 % Invalid input detected at '^' marker.
 ```
 
----
-
 ## Transports
 
 | Transport | How it works | Notes |
-|-----------|-------------|-------|
-| Serial console | SSH into a Digi CM 32 console server, then interact with the device console | The Digi only supports legacy crypto (`diffie-hellman-group1-sha1`, `ssh-rsa`). Igor passes the right `-o` flags to the system `ssh` client. |
-| Telnet | `telnetlib3` async client | Used for switches and routers that have no console server. |
-| SNMP v2c | `pysnmp` GET and WALK | SET is refused before any packet is sent. |
+|---|---|---|
+| Serial console | SSH to a Digi CM 32 console server, then the device's console | The Digi only speaks old crypto (`diffie-hellman-group1-sha1`, `ssh-rsa`), so Igor passes those options to the system `ssh` client for that host only. It logs out every time and reports "port busy" instead of retrying. |
+| Telnet | `telnetlib3` client | For gear with no console server. |
+| SNMP v2c | `pysnmp` GET and WALK | No SET. |
 
-Credentials come from environment variables at run time (`IGOR_DIGI_PASSWORD`, `IGOR_DEVICE_USER`, `IGOR_DEVICE_PASSWORD`, `IGOR_SNMP_COMMUNITY`). They never appear in the repo, logs, or tool output.
+Credentials come from environment variables at run time (`IGOR_DIGI_PASSWORD`, `IGOR_DEVICE_USER`, `IGOR_DEVICE_PASSWORD`, `IGOR_TELNET_USER`, `IGOR_TELNET_PASSWORD`, `IGOR_SNMP_COMMUNITY`). They never go in the repo, logs or tool output.
 
----
-
-## Running the tests
+## Tests
 
 ```bash
 pip install -e .
 pytest
 ```
 
-The fake switch is the test fixture for Telnet and SNMP tests. No hardware or external services are needed.
+211 tests. The fake switch is the fixture for Telnet, SNMP and the end-to-end MCP tests. No hardware needed.
