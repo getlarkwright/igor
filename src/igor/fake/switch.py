@@ -355,7 +355,12 @@ async def _handle_telnet_client(
         await writer.drain()
 
     async def recv_line(timeout: float = 30.0) -> str:
-        """Read until \\r or \\n, stripping IAC bytes and control chars."""
+        """Read until CR or LF, stripping IAC bytes and control chars.
+
+        A CR+LF pair counts as a single line ending: when CR is seen, any
+        immediately following LF is consumed and discarded so it does not
+        appear as an empty second line to the next recv_line call.
+        """
         buf = b""
         try:
             async with asyncio.timeout(timeout):
@@ -364,7 +369,19 @@ async def _handle_telnet_client(
                     if not ch:
                         return buf.decode(errors="replace").strip()
                     ch_stripped = _strip_iac(ch)
-                    if ch_stripped in (b"\r", b"\n", b"\r\n"):
+                    if ch_stripped == b"\r":
+                        # Peek at the next byte; swallow it if it is LF.
+                        try:
+                            async with asyncio.timeout(0.1):
+                                next_ch = await reader.read(1)
+                            next_stripped = _strip_iac(next_ch)
+                            if next_stripped != b"\n" and next_stripped:
+                                # Not a LF — put it back by prepending to buf
+                                buf += next_stripped
+                        except TimeoutError:
+                            pass  # no byte arrived; lone CR is fine
+                        return buf.decode(errors="replace").strip()
+                    if ch_stripped == b"\n":
                         return buf.decode(errors="replace").strip()
                     if ch_stripped:
                         buf += ch_stripped
