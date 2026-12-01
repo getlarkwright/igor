@@ -61,7 +61,7 @@ As a network engineer, I want Igor to run exactly one command per session and al
 3. WHEN all output has been collected, THEN THE SYSTEM SHALL send `exit` to log out of the device before closing the SSH session.
 4. WHEN the logout `exit` command returns a `login:` prompt, THEN THE SYSTEM SHALL close the SSH session without sending any further input.
 5. WHEN the session ends normally, THEN THE SYSTEM SHALL close the pexpect child process.
-6. IF the session raises an exception at any point after the SSH connection is open, THEN THE SYSTEM SHALL send `exit`, wait briefly for the prompt to clear, and close the pexpect child process before propagating the error.
+6. IF the session raises an exception at any point after the SSH connection is open, THEN THE SYSTEM SHALL send `exit` only when the device is at its op-mode prompt (never at a `login:` or password prompt, where `exit` would be read as a username and start failed logins), wait briefly for the prompt to clear, and close the pexpect child process before propagating the error.
 7. IF a pexpect timeout occurs waiting for any expected prompt, THEN THE SYSTEM SHALL treat it as an error, clean up as in criterion 6, and return an error message describing which prompt timed out.
 8. WHEN a session ends (normally or by error), THEN THE SYSTEM SHALL NOT leave the pexpect child process running.
 
