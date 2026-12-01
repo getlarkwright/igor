@@ -25,6 +25,7 @@ Design notes
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 
 from igor.devices import DeviceRecord
@@ -42,6 +43,29 @@ def _require_env(name: str) -> str:
             f"Missing required environment variable: {name}"
         )
     return value
+
+
+def _run_coro(coro, timeout: float):
+    """Run *coro* safely regardless of whether we're inside a running event loop.
+
+    asyncio.run() raises RuntimeError when called from inside a running loop
+    (e.g. FastMCP's loop).  In that case we dispatch to a worker thread that
+    owns its own event loop.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is not None and loop.is_running():
+        def _run_in_thread():
+            return asyncio.run(coro)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(_run_in_thread)
+            return future.result(timeout=timeout + 10)
+    else:
+        return asyncio.run(coro)
 
 
 def _oid_starts_with(oid: str, base: str) -> bool:
@@ -231,8 +255,9 @@ def get(
         SnmpError               — agent error, noSuchObject, or timeout (US-4 AC-5–7).
     """
     community = _require_env("IGOR_SNMP_COMMUNITY")
-    return asyncio.run(
-        _get_async(device.snmp_host, device.snmp_port, community, oid, timeout, retries)
+    return _run_coro(
+        _get_async(device.snmp_host, device.snmp_port, community, oid, timeout, retries),
+        timeout=timeout,
     )
 
 
@@ -254,7 +279,7 @@ def walk(
         SnmpError               — agent error or timeout.
     """
     community = _require_env("IGOR_SNMP_COMMUNITY")
-    return asyncio.run(
+    return _run_coro(
         _walk_async(
             device.snmp_host,
             device.snmp_port,
@@ -263,7 +288,8 @@ def walk(
             row_limit,
             timeout,
             retries,
-        )
+        ),
+        timeout=timeout,
     )
 
 # No set() function — US-4 AC-8: callers that attempt snmp.set() receive

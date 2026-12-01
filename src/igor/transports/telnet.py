@@ -28,6 +28,7 @@ Design notes
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 import re
 from typing import Callable
@@ -278,16 +279,32 @@ def run(
     username = _require_env("IGOR_TELNET_USER")
     password = _require_env("IGOR_TELNET_PASSWORD")
 
-    return asyncio.run(
-        _run_async(
-            device,
-            command,
-            username,
-            password,
-            open_connection_fn,
-            session_timeout,
-        )
+    coro = _run_async(
+        device,
+        command,
+        username,
+        password,
+        open_connection_fn,
+        session_timeout,
     )
+
+    # asyncio.run() cannot be called from inside a running event loop (e.g.
+    # FastMCP's loop).  When we detect one, run the coroutine in a worker
+    # thread that gets its own fresh event loop instead.
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is not None and loop.is_running():
+        def _run_in_thread() -> str:
+            return asyncio.run(coro)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(_run_in_thread)
+            return future.result(timeout=session_timeout + 10)
+    else:
+        return asyncio.run(coro)
 
 
 # ---------------------------------------------------------------------------
