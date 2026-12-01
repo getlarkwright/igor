@@ -68,7 +68,7 @@ Igor never tries a refused command another way. There's a real log of an agent h
 
 ## How it was built
 
-Kiro wrote Igor. The three steering files in `.kiro/steering/` set the product, the stack and the safety rules, and Kiro reads them on every run. The two specs in `.kiro/specs/` (serial console, then fake switch with Telnet and SNMP) have the requirements, design and task lists that Kiro worked from.
+Kiro wrote Igor. The three steering files in `.kiro/steering/` set the product, the stack and the safety rules, and Kiro reads them on every run. The specs in `.kiro/specs/` (serial console, fake switch with Telnet and SNMP, and USB serial console) have the requirements, design and task lists that Kiro worked from. Kiro ran out of monthly credits after writing the USB serial requirements and design, so Claude Code wrote that code and its tests, and the commit and the task list say so.
 
 Kiro CLI ran with permission to read and write files only, so it couldn't run commands or reach real gear while it built. Claude Code, an AI coding assistant, ran the tests, reviewed the changes and sent each failure back to Kiro with its cause. Every commit message says who made it, so the history shows each Kiro run and each fix.
 
@@ -87,6 +87,7 @@ The first real agent run found a bug no unit test caught: the Telnet code starte
 | Transport | How it works | Notes |
 |---|---|---|
 | Serial console | SSH to a Digi CM 32 console server, then the device's console | The Digi only speaks old crypto (`diffie-hellman-group1-sha1`, `ssh-rsa`), so Igor passes those options to the system `ssh` client for that host only. It logs out every time and reports "port busy" instead of retrying. |
+| USB serial console | A console cable plugged into the machine running Igor (`pyserial`) | Finds out what state the console was left in first. Logged out: logs in. Logged in: runs the command. Config mode: does nothing and says a human must finish the edit. |
 | Telnet | `telnetlib3` client | For gear with no console server. |
 | SNMP v2c | `pysnmp` GET and WALK | No SET. |
 
@@ -99,4 +100,4 @@ pip install -e .
 pytest
 ```
 
-211 tests. The fake switch is the fixture for Telnet, SNMP and the end-to-end MCP tests. No hardware needed.
+227 tests. The fake switch is the fixture for Telnet, SNMP and the end-to-end MCP tests. No hardware needed.

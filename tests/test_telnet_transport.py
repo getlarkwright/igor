@@ -122,7 +122,10 @@ class TestExactPromptMatch:
         async def _run_server():
             srv = await asyncio.start_server(poisoned_server, "127.0.0.1", port)
             async with srv:
-                await asyncio.wait_for(srv.serve_forever(), timeout=5)
+                try:
+                    await asyncio.wait_for(srv.serve_forever(), timeout=5)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    pass  # the helper server just stops; that is not a test failure
 
         import threading
         loop = asyncio.new_event_loop()

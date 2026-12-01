@@ -33,3 +33,12 @@
   snmp_host: 127.0.0.1
   snmp_port: 1161
   description: "Fake 2950-style switch — for demos and tests, no real hardware needed"
+
+# EdgeRouter 12 on a USB console cable plugged into this machine. It is not
+# connected to any network, so it is a safe real device for the demo.
+- name: er12
+  type: edgeos
+  transport: usb-serial
+  serial_device: /dev/ttyUSB0
+  baud: 115200
+  description: "EdgeRouter 12, console cable only, no network"

@@ -12,6 +12,7 @@ Data flow for run_show:
   3. dispatch on device.transport:
        "serial"  → serial.run(device, cmd)
        "telnet"  → telnet.run(device, cmd)
+       "usb-serial" → usb_serial.run(device, cmd)
        other     → UnknownTransportError
   4. return { output, summary, error }
 
@@ -32,6 +33,7 @@ from igor.errors import IgorError, RefusedError, UnknownTransportError
 import igor.transports.serial as serial
 import igor.transports.telnet as telnet
 import igor.transports.snmp as snmp
+import igor.transports.usb_serial as usb_serial
 
 # ---------------------------------------------------------------------------
 # Boot-time setup
@@ -122,6 +124,8 @@ def run_show(device_name: str, command: str) -> dict[str, Any]:
             raw_output = serial.run(device, command)
         elif transport_name == "telnet":
             raw_output = telnet.run(device, command)
+        elif transport_name == "usb-serial":
+            raw_output = usb_serial.run(device, command)
         else:
             raise UnknownTransportError(
                 f"Unknown transport: {transport_name!r} on device {device_name!r}"

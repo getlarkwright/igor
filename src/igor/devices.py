@@ -39,6 +39,9 @@ class DeviceRecord:
     # snmp fields (independent of primary transport)
     snmp_host: str = ""
     snmp_port: int = 161
+    # usb-serial fields (console cable plugged into this machine)
+    serial_device: str = ""
+    baud: int = 115200
     description: str = ""
 
 
@@ -81,12 +84,19 @@ def load(path: str | Path) -> None:
                 telnet_port=int(item.get("telnet_port", 0)),
                 snmp_host=str(item.get("snmp_host", "")),
                 snmp_port=int(item.get("snmp_port", 161)),
+                serial_device=str(item.get("serial_device", "")),
+                baud=int(item.get("baud", 115200)),
                 description=str(item.get("description", "")),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise InventoryError(
                 f"Could not load device inventory: malformed entry {item!r}: {exc}"
             ) from exc
+        if record.transport == "usb-serial" and not record.serial_device:
+            raise InventoryError(
+                f"Could not load device inventory: device {record.name!r} uses "
+                "transport usb-serial but has no serial_device"
+            )
         _inventory[record.name] = record
 
 

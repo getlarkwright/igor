@@ -91,6 +91,7 @@ def run(
     child = spawn_fn(ssh_cmd, encoding="utf-8", timeout=session_timeout)
 
     output_parts: list[str] = []
+    at_op_prompt = False  # exit is only ever sent from the op-mode prompt
     try:
         # ----- State: WAIT_DIGI_PASSWORD -----
         try:
@@ -139,6 +140,8 @@ def run(
                 f"(device: {device.name})"
             )
 
+        at_op_prompt = True
+
         # Build an exact-match pattern from the prompt pexpect just matched.
         # child.after is the text that matched _OP_PROMPT_RE (e.g. "ubnt@er4:~$").
         # We escape it and anchor it so a line of output that merely ends in
@@ -176,6 +179,7 @@ def run(
                 break
 
         # ----- State: LOGOUT (US-4 AC-3 and AC-4) -----
+        at_op_prompt = False
         child.sendline("exit")
         try:
             idx = child.expect(
@@ -193,11 +197,8 @@ def run(
             except (pexpect.TIMEOUT, pexpect.EOF):
                 pass
 
-    except (PortBusyError, SessionTimeoutError, MissingCredentialError):
-        _cleanup(child)
-        raise
     except Exception:
-        _cleanup(child)
+        _cleanup(child, at_op_prompt)
         raise
     else:
         # Normal path — close cleanly (US-4 AC-5)
@@ -227,10 +228,15 @@ def _build_ssh_cmd(device: DeviceRecord) -> str:
     return f"ssh {opts} -p {port} {device.console_host}"
 
 
-def _cleanup(child: pexpect.spawn) -> None:  # type: ignore[name-defined]
-    """Best-effort cleanup — always close the pexpect child (US-4 AC-6 through AC-8)."""
+def _cleanup(child: pexpect.spawn, at_op_prompt: bool = False) -> None:  # type: ignore[name-defined]
+    """Best-effort cleanup: always close the pexpect child (US-4 AC-6 to AC-8).
+
+    Send exit only when the session is known to be at the op-mode prompt.
+    At a login: or password prompt, "exit" would be read as a username and
+    start a run of failed logins (spec review fix, requirements US-4 AC-6).
+    """
     try:
-        if child.isalive():
+        if at_op_prompt and child.isalive():
             child.sendline("exit")
             try:
                 child.expect([r"login:", r"[$#]\s*$"], timeout=3)

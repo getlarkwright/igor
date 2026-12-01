@@ -53,3 +53,11 @@ class SnmpError(IgorError):
 
 class UnknownTransportError(IgorError):
     """Raised when device.transport is not a known value."""
+
+
+class ConfigModeError(IgorError):
+    """Raised when a console was left in config mode. Igor sends nothing."""
+
+
+class LoginFailedError(IgorError):
+    """Raised when the device rejects the login. Igor never retries a login."""
