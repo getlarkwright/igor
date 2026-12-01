@@ -402,14 +402,19 @@ async def _handle_telnet_client(
             return b""
 
     async def send_paged(text: str) -> None:
-        """Send *text* 20 lines at a time, pausing with --More-- between pages."""
-        lines = text.splitlines(keepends=True)
+        """Send *text* 20 lines at a time, pausing with --More-- between pages.
+
+        Each line is sent with CRLF endings (real IOS uses \\r\\n).
+        """
+        lines = text.splitlines()
+        # Re-join with \r\n so the client sees proper Telnet line endings.
+        crlf_lines = [line + "\r\n" for line in lines]
         i = 0
-        while i < len(lines):
-            chunk = lines[i : i + _PAGE_SIZE]
+        while i < len(crlf_lines):
+            chunk = crlf_lines[i : i + _PAGE_SIZE]
             await send("".join(chunk).encode())
             i += _PAGE_SIZE
-            if i < len(lines):
+            if i < len(crlf_lines):
                 await send(b"\r\n --More-- ")
                 await recv_byte()
 

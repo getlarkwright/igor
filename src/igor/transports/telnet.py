@@ -42,7 +42,7 @@ from igor.errors import MissingCredentialError, PortBusyError, SessionTimeoutErr
 _USERNAME_PROMPT_RE = re.compile(r"[Uu]sername\s*:", re.IGNORECASE)
 _PASSWORD_PROMPT_RE = re.compile(r"[Pp]assword\s*:", re.IGNORECASE)
 _OP_PROMPT_RE = re.compile(r">\s*$", re.MULTILINE)
-_MORE_MARKER = "--More--"
+_MORE_MARKER = " --More-- "
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +220,7 @@ async def _run_async(
         _close_writer(writer)
 
     raw = "".join(output_parts)
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     return _strip_credentials(raw, username, password)
 
 

@@ -64,14 +64,23 @@ class _TelnetSession:
         self._sock = socket.create_connection((host, port), timeout=timeout)
         self._buf = b""
 
-    def _recv_until(self, marker: bytes, timeout: float = 5.0) -> bytes:
-        """Accumulate data until *marker* appears, return everything received."""
+    def _recv_until(self, *markers: bytes, timeout: float = 5.0) -> bytes:
+        """Accumulate data until any of *markers* appears; return everything up to and including that marker.
+
+        Accepts one or more byte-string markers so callers can watch for both
+        the op-mode prompt and the --More-- pager at the same time.
+        """
         import select
         deadline = time.monotonic() + timeout
-        while marker not in self._buf:
+        while True:
+            for marker in markers:
+                if marker in self._buf:
+                    idx = self._buf.index(marker) + len(marker)
+                    result, self._buf = self._buf[:idx], self._buf[idx:]
+                    return result
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError(f"Timed out waiting for {marker!r}")
+                raise TimeoutError(f"Timed out waiting for any of {markers!r}")
             r, _, _ = select.select([self._sock], [], [], min(remaining, 0.5))
             if r:
                 chunk = self._sock.recv(4096)
@@ -93,8 +102,8 @@ class _TelnetSession:
                         chunk = chunk[:idx]
                         break
                 self._buf += chunk
-        idx = self._buf.index(marker) + len(marker)
-        result, self._buf = self._buf[:idx], self._buf[idx:]
+        # EOF before any marker
+        result, self._buf = self._buf, b""
         return result
 
     def send_line(self, text: str) -> None:
@@ -103,8 +112,9 @@ class _TelnetSession:
     def send_bytes(self, data: bytes) -> None:
         self._sock.sendall(data)
 
-    def recv_until_text(self, text: str, timeout: float = 5.0) -> str:
-        raw = self._recv_until(text.encode(), timeout=timeout)
+    def recv_until_text(self, *texts: str, timeout: float = 5.0) -> str:
+        markers = tuple(t.encode() for t in texts)
+        raw = self._recv_until(*markers, timeout=timeout)
         return raw.decode(errors="replace")
 
     def close(self) -> None:
@@ -167,15 +177,24 @@ class TestShowCommands:
         try:
             _login(sess)
             sess.send_line(command)
-            # Collect until op-mode prompt reappears (handle pager too)
+            # Collect output, handling --More-- pager. We watch for BOTH the
+            # prompt and the pager marker simultaneously so _recv_until never
+            # deadlocks: the server blocks on --More-- until we send a space.
             output = ""
             while True:
-                chunk = sess.recv_until_text("OLDSW-2950>")
+                chunk = sess.recv_until_text("OLDSW-2950>", " --More-- ")
                 output += chunk
-                if "--More--" not in chunk:
+                if " --More-- " in chunk:
+                    sess.send_bytes(b" ")
+                else:
+                    # Got the prompt — done.
                     break
-                # Send space to advance pager
-                sess.send_bytes(b" ")
+            # Strip all pager markers and their surrounding erase sequences.
+            # The fake sends "\r\n --More-- " and after the space the client
+            # continues; remove the visible marker text from the collected output.
+            import re as _re
+            output = _re.sub(r"\r?\n? --More-- [\b \b]*", "", output)
+            output = output.replace("\r\n", "\n")
             return output
         finally:
             sess.close()
